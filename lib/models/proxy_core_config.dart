@@ -1,7 +1,7 @@
 import 'dart:io';
 import 'package:proxy_core/gen/bindings/ProxyCoreService.pb.dart';
 import 'package:proxy_core/models/proxy_core_exception.dart';
-import 'package:proxy_core/constants/core_names.dart'; 
+import 'package:proxy_core/constants/core_names.dart';
 
 class ProxyCoreConfig {
   final CoreNames core;
@@ -24,8 +24,10 @@ class ProxyCoreConfig {
   })  : _vpnMode = false,
         blockedApps = null,
         _parcelFileId = null {
-    if (Platform.isIOS) {
-      throw ProxyCoreException('Proxy Mode is not supported on iOS');
+    if (Platform.isIOS || Platform.isMacOS) {
+      throw ProxyCoreException(
+        'Proxy Mode is not supported on Apple Packet Tunnel platforms',
+      );
     }
   }
 

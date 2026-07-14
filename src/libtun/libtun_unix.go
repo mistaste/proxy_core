@@ -1,4 +1,4 @@
-
+//go:build android
 
 package libtun
 
@@ -7,7 +7,6 @@ import (
 
 	"github.com/xjasonlyu/tun2socks/v2/engine"
 )
-
 
 func Start(tunFD int, proxyAddress string) error {
 	mu.Lock()

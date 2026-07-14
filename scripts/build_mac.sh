@@ -1,87 +1,92 @@
-#!/bin/bash
-clear
+#!/usr/bin/env bash
+set -euo pipefail
 
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-BLUE='\033[1;34m'
-CYAN='\033[0;36m'
-NC='\033[0m'
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SOURCE_DIR="$ROOT_DIR/src"
+FRAMEWORKS_DIR="$ROOT_DIR/macos/Frameworks"
+XCFRAMEWORK="$FRAMEWORKS_DIR/ProxyCoreKit.xcframework"
+ZIP_PATH="$FRAMEWORKS_DIR/ProxyCoreKit.xcframework.zip"
+TOOLS_DIR="${PROXY_CORE_TOOLS_DIR:-$ROOT_DIR/.dart_tool/gomobile-tools}"
+MOBILE_VERSION="v0.0.0-20250911085028-6912353760cf"
+MINIMUM_MACOS_VERSION="${MACOSX_DEPLOYMENT_TARGET:-12.0}"
+BUILD_CACHE_DIR="$ROOT_DIR/.dart_tool/go-build-macos-$MINIMUM_MACOS_VERSION"
 
-echo -e "${BLUE}=== Building and zipping libproxy_core.xcframework for macOS ===${NC}"
+export MACOSX_DEPLOYMENT_TARGET="$MINIMUM_MACOS_VERSION"
+export PATH="$TOOLS_DIR:$PATH"
 
-STATIC_LIB_NAME="libproxy_core.a"
-XCFRAMEWORK_NAME="libproxy_core.xcframework"
-ZIP_NAME="libproxy_core.xcframework.zip"
-CMD_DIR="../src/"
-SCRIPT_DIR="$(pwd)"
-
-handle_error() {
-    echo -e "${RED}Error: $1${NC}"
+for tool in go xcodebuild lipo otool plutil ditto; do
+  command -v "$tool" >/dev/null 2>&1 || {
+    echo "Required build tool is missing: $tool" >&2
     exit 1
-}
+  }
+done
 
-change_directory() {
-    echo -e "${CYAN}Changing directory to $CMD_DIR...${NC}"
-    cd "$CMD_DIR" || handle_error "Failed to change directory to $CMD_DIR."
-}
+mkdir -p "$TOOLS_DIR" "$FRAMEWORKS_DIR"
 
-setup_go_env() {
-    echo -e "${CYAN}Setting up environment for macOS build...${NC}"
-    export CGO_ENABLED=1
-    export GOARCH=arm64
-    export GOOS=darwin
-}
+echo "Installing pinned gomobile tools ($MOBILE_VERSION)..."
+GOBIN="$TOOLS_DIR" go install "golang.org/x/mobile/cmd/gomobile@$MOBILE_VERSION"
+GOBIN="$TOOLS_DIR" go install "golang.org/x/mobile/cmd/gobind@$MOBILE_VERSION"
+gomobile init
 
-build_macos() {
-    echo -e "${YELLOW}Building libproxy_core for macOS...${NC}"
-    go build -ldflags="-s -w" -v -buildmode=c-archive -o "$SCRIPT_DIR/$STATIC_LIB_NAME" cmd/main.go
+rm -rf "$XCFRAMEWORK" "$ZIP_PATH"
+rm -rf "$BUILD_CACHE_DIR"
+mkdir -p "$BUILD_CACHE_DIR"
+export GOCACHE="$BUILD_CACHE_DIR"
 
-    [ $? -ne 0 ] && handle_error "Build for macOS failed."
-}
+echo "Building ProxyCoreKit for macOS arm64 and x86_64..."
+(
+  cd "$SOURCE_DIR"
+  gomobile bind \
+    -trimpath \
+    -ldflags="-s -w" \
+    -target=macos \
+    -o "$XCFRAMEWORK" \
+    ./ios
+)
 
-create_xcframework() {
-    echo -e "${CYAN}Creating XCFramework...${NC}"
-    xcodebuild -create-xcframework \
-        -library "$SCRIPT_DIR/$STATIC_LIB_NAME" \
-        -output "$SCRIPT_DIR/$XCFRAMEWORK_NAME" || handle_error "Failed to create XCFramework."
-}
+BINARY="$(find "$XCFRAMEWORK" -type f \
+  -path '*/ProxyCoreKit.framework/Versions/A/ProxyCoreKit' \
+  -print -quit)"
+INFO_PLIST="$(find "$XCFRAMEWORK" -type f \
+  -path '*/ProxyCoreKit.framework/Versions/A/Resources/Info.plist' \
+  -print -quit)"
 
-zip_xcframework() {
-    echo -e "${CYAN}Zipping $XCFRAMEWORK_NAME into $ZIP_NAME...${NC}"
+if [[ -z "$BINARY" || -z "$INFO_PLIST" ]]; then
+  echo "gomobile produced an unexpected XCFramework layout" >&2
+  exit 1
+fi
 
-    (
-        cd "$SCRIPT_DIR" || handle_error "Failed to change directory to $SCRIPT_DIR."
-        zip -r "$ZIP_NAME" "$XCFRAMEWORK_NAME"
-    )
+# Xcode 26 currently makes gomobile write MinimumOSVersion=100.0 even when the
+# Mach-O load commands use the requested target. Repair the generated plist and
+# validate both sources of deployment metadata before publishing the artifact.
+plutil -replace MinimumOSVersion -string "$MINIMUM_MACOS_VERSION" "$INFO_PLIST"
 
-    [ $? -ne 0 ] && handle_error "Failed to zip $XCFRAMEWORK_NAME."
-}
+lipo "$BINARY" -verify_arch arm64 x86_64
 
-cleanup() {
-    echo -e "${YELLOW}Cleaning up: removing $XCFRAMEWORK_NAME and intermediary files...${NC}"
-    rm -rf "$SCRIPT_DIR/$XCFRAMEWORK_NAME" "$SCRIPT_DIR/$STATIC_LIB_NAME"
+for architecture in arm64 x86_64; do
+  versions="$(
+    otool -arch "$architecture" -l "$BINARY" \
+      | awk '$1 == "minos" { print $2 }' \
+      | sort -u \
+      | tr '\n' ' ' \
+      | xargs
+  )"
+  if [[ "$versions" != "$MINIMUM_MACOS_VERSION" ]]; then
+    echo "Unexpected $architecture deployment targets: ${versions:-none}" >&2
+    exit 1
+  fi
+done
 
-    if [ $? -ne 0 ]; then
-        echo -e "${RED}Failed to remove files.${NC}"
-    else
-        echo -e "${GREEN}Cleanup successful.${NC}"
-    fi
-}
+PLIST_MINIMUM="$(plutil -extract MinimumOSVersion raw "$INFO_PLIST")"
+if [[ "$PLIST_MINIMUM" != "$MINIMUM_MACOS_VERSION" ]]; then
+  echo "Unexpected framework MinimumOSVersion: $PLIST_MINIMUM" >&2
+  exit 1
+fi
 
-build_xcframework() {
-    change_directory
-    setup_go_env
+ditto -c -k --sequesterRsrc --keepParent "$XCFRAMEWORK" "$ZIP_PATH"
+CHECKSUM="$(swift package compute-checksum "$ZIP_PATH")"
 
-    build_macos
-
-    create_xcframework
-
-    zip_xcframework
-
-    cleanup
-
-    echo -e "${GREEN}Successfully built and zipped $ZIP_NAME beside the script!${NC}"
-}
-
-build_xcframework
+echo "Built: $XCFRAMEWORK"
+echo "Architectures: $(lipo -archs "$BINARY")"
+echo "Minimum macOS: $PLIST_MINIMUM"
+echo "SwiftPM checksum: $CHECKSUM"
