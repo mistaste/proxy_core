@@ -21,7 +21,7 @@ your app's networking capabilities.
 
 - ✅ Android (Proxy and Vpn Mode)
 - ✅ iOS (VPN Mode)
-- 🛠️ macOS (Proxy Mode)
+- ✅ macOS (VPN Mode through a Packet Tunnel extension)
 - 🛠️ Windows (Proxy Mode)
 
 ## 🏗️ Platform Architecture
@@ -35,7 +35,7 @@ ProxyCore uses different architectures depending on the platform to provide opti
 - No polling required - native OS notifications for status changes
 - More battery efficient due to event-driven architecture
 
-### Android/Desktop Implementation  
+### Android/Windows Implementation
 - Uses **gRPC** for communication with native core
 - **FFI bindings** for direct native library calls
 - **Timer-based polling** (1-second intervals) for VPN status monitoring in VPN mode
@@ -47,7 +47,8 @@ ProxyCore uses different architectures depending on the platform to provide opti
 The `onCoreStateChanged` callback behaves differently per platform:
 
 - **iOS**: Triggered by OS-level VPN status events (connecting, connected, disconnected, reasserting, etc.) via EventChannel
-- **Other platforms**: Called after start/stop operations and during periodic VPN status checks (every 1 second when in VPN mode)
+- **macOS**: Uses the same NetworkExtension event channel architecture as iOS
+- **Android/Windows**: Called after start/stop operations and during periodic VPN status checks (every 1 second when in VPN mode)
 
 ## 🛠️ API Reference
 
@@ -60,7 +61,7 @@ The `onCoreStateChanged` callback behaves differently per platform:
 | `measurePing(List<String> urls)` | Measure delay to the provided URLs.<br/>**iOS:** Sends comma-separated URLs to tunnel, receives comma-separated results, parses into PingResult objects<br/>**Other platforms:** Uses gRPC with structured request/response                                                                                                                                                                                                                               |
 | `isRunning`                      | Check if the proxy core is currently active.<br/>**iOS:** Queries tunnel status via method channel<br/>**Other platforms:** Checks via gRPC call                                                                                                                                                                                                                                                       |
 | `version`                        | Get the current version of the core.<br/>**iOS:** Queries via method channel<br/>**Other platforms:** Retrieves via gRPC (Xray only for now)                                                                                                                                                                                                                           |
-| `setIosTunnelInfo`               | **iOS Only:** Set the app name and PacketTunnelProvider bundle ID for VPN mode. Must be called before `initialize()`.                                                                                                                                                                                                    |
+| `setAppleTunnelInfo`             | **iOS/macOS:** Set the app name and PacketTunnelProvider bundle ID for VPN mode. Must be called before `initialize()`. `setIosTunnelInfo()` remains as a compatibility alias.                                                                                                                                            |
 | `fetchLogs`                      | Fetch core logs to receive real-time updates.<br/>**iOS:** Retrieves logs from tunnel provider<br/>**Other platforms:** Fetches via gRPC                                                                                                                                                                                                                  |
 | `clearLogs`                      | Clear stored core logs to free up memory.<br/>**iOS:** Sends clear command to tunnel provider<br/>**Other platforms:** Clears via gRPC                                                                                                                                                                                                                   |
 
@@ -115,13 +116,13 @@ the [Android developer documentation](https://developer.android.com/develop/ui/v
 >     tools:keep="@drawable/*" />
 > ```
 
-### iOS Setup
+### Apple Packet Tunnel setup (iOS and macOS)
 
 Due to Apple's limitations for running tunnels in separate sandboxes, we need to start the proxy
 cores from within the PacketTunnelProvider. The proxy core can only interact with the tunnel if it's
 placed within the PacketTunnelProvider sandbox. Because of this restriction, we need to include
-another version of the cores as a Swift kit (called ProxyCoreKit) into the iOS project of the
-Flutter app and perform these extra steps for iOS VPN mode:
+another version of the cores as a Swift kit (called ProxyCoreKit) into the Apple project of the
+Flutter app and perform these extra steps for VPN mode:
 
 1. Add an "App Group" for the Runner target in Xcode with the same Bundle Identifier but with
    a "group" prefix. For example, if your app's bundle identifier is "
@@ -145,15 +146,24 @@ Flutter app and perform these extra steps for iOS VPN mode:
    PacketTunnel directory (in the root of the iOS directory) and copy the contents from the
    PacketTunnelProvider.sample.swift file located in the repository root
 
+For macOS, add this repository as a Swift Package at version `7.1.0` and link its
+`ProxyCoreKit` product, Tun2SocksKit, and `libresolv.tbd` to the Packet Tunnel extension target.
+The release artifact is universal (arm64 and x86_64) and has a minimum deployment target of
+macOS 12.0. Maintainers can reproduce it with `./scripts/build_mac.sh`; the script prints the
+SwiftPM checksum used by `Package.swift`. The main app and extension must use the same App Group
+and both must have the required Network Extension entitlements. A Packet Tunnel app extension is
+intended for Mac App Store distribution; Developer ID distribution requires the separate
+system-extension architecture.
+
 After completing the Xcode setup, you must set the app name and PacketTunnelProvider bundle
 identifier before initializing the core in your Flutter app. This step is mandatory and should be
 done once at the start of your app:
 
 ```dart
 void main() async {
-  // For iOS VPN mode, set tunnel info before initializing
-  if (Platform.isIOS) {
-    ProxyCore.ins.setIosTunnelInfo(
+  // For Apple VPN mode, set tunnel info before initializing.
+  if (Platform.isIOS || Platform.isMacOS) {
+    ProxyCore.ins.setAppleTunnelInfo(
         "YourAppName",
         "com.example.YourApp.PacketTunnelProvider"
     );
@@ -170,8 +180,8 @@ void main() async {
   com.example.YourApp.PacketTunnelProvider" with your actual PacketTunnelProvider bundle identifier.
 - The App Group ID must be the same for both the main Runner target and the PacketTunnel target in
   xcode
-- The PacketTunnel bundle identifier in xcode must match exactly what you pass to the
-  `setIosTunnelInfo()` method
+- The PacketTunnel bundle identifier in Xcode must match exactly what you pass to
+  `setAppleTunnelInfo()`
 
 ### 📝 Usage
 
@@ -181,9 +191,9 @@ import 'package:proxy_core/proxy_core.dart';
 import 'package:proxy_core/models/proxy_core_config.dart';
 
 void main() async {
-  // For iOS VPN mode, set tunnel info before initializing
-  if (Platform.isIOS) {
-    ProxyCore.ins.setIosTunnelInfo(
+  // For Apple VPN mode, set tunnel info before initializing.
+  if (Platform.isIOS || Platform.isMacOS) {
+    ProxyCore.ins.setAppleTunnelInfo(
         "YourAppName",
         "com.example.YourApp.PacketTunnelProvider"
     );
@@ -216,10 +226,10 @@ void main() async {
 
 ## 🔍 Troubleshooting
 
-### iOS Issues
+### Apple Packet Tunnel issues
 
 **VPN Not Starting:**
-- Ensure `setIosTunnelInfo()` is called **before** `initialize()`
+- Ensure `setAppleTunnelInfo()` is called **before** `initialize()`
 - Verify App Group ID matches exactly between Runner and PacketTunnel targets in Xcode
 - Check that the PacketTunnelProvider bundle identifier matches exactly what you pass to `setIosTunnelInfo()`
 - Make sure all required capabilities are enabled (Network Extension, Personal VPN)

@@ -1,3 +1,12 @@
+# 7.1.0
+- Feature: Add a real macOS NetworkExtension bridge backed by a Packet Tunnel.
+- Feature: Add the cross-platform `setAppleTunnelInfo()` API while retaining
+  `setIosTunnelInfo()` for compatibility.
+- Feature: Build `ProxyCoreKit` as a universal macOS arm64/x86_64 XCFramework.
+- Fix: Select saved tunnel managers by their provider bundle identifier.
+- Fix: Report Connected only after the Packet Tunnel confirms the core runs.
+- Fix: Remove duplicate Flutter result callbacks from Apple tunnel methods.
+
 # 7.0.3
 - Fix: FDSAN Error changed to warning, for android crash issue.
 

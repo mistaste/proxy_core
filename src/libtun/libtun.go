@@ -1,3 +1,5 @@
+//go:build android || windows
+
 package libtun
 
 import (
@@ -12,7 +14,6 @@ var (
 	mu      sync.Mutex
 )
 
-
 func Stop() {
 	mu.Lock()
 	defer mu.Unlock()
@@ -24,7 +25,6 @@ func Stop() {
 	key = new(engine.Key)
 	platformStopHook()
 }
-
 
 func IsStarted() bool {
 	mu.Lock()
