@@ -9,6 +9,8 @@ echo ========================================================================
 :: Variables
 set LIB_NAME=libproxy_core.dll
 set ZIP_NAME=libproxy_core.zip
+set SERVICE_NAME=guardexsvc.exe
+set SERVICE_ZIP=guardexsvc.zip
 set CMD_DIR=..\src
 set OUTPUT_DIR=%~dp0
 
@@ -34,15 +36,28 @@ set CC=x86_64-w64-mingw32-gcc
 
 :: Run go build for Windows
 echo Building %LIB_NAME%...
-go build -ldflags="-s -w" -v -buildmode=c-shared -o "%OUTPUT_DIR%/%LIB_NAME%" cmd/main.go || (
+go build -ldflags="-s -w" -v -buildmode=c-shared -o "%OUTPUT_DIR%/%LIB_NAME%" ./cmd || (
     echo Error: Build failed!
     exit /b 1
 )
 
-:: Zip the DLL using PowerShell's Compress-Archive
-echo Zipping %LIB_NAME% into %ZIP_NAME%...
-powershell -command "Compress-Archive -Force -Path '%OUTPUT_DIR%%LIB_NAME%' -DestinationPath '%OUTPUT_DIR%%ZIP_NAME%'" || (
+:: Build the privileged Wintun service from the same source revision.
+echo Building %SERVICE_NAME%...
+go build -trimpath -ldflags="-s -w" -o "%OUTPUT_DIR%%SERVICE_NAME%" ./cmd/guardexsvc || (
+    echo Error: Service build failed!
+    exit /b 1
+)
+
+:: Keep the generated C header beside the DLL inside the archive.
+echo Zipping %LIB_NAME% and header into %ZIP_NAME%...
+powershell -command "Compress-Archive -Force -Path '%OUTPUT_DIR%%LIB_NAME%','%OUTPUT_DIR%libproxy_core.h' -DestinationPath '%OUTPUT_DIR%%ZIP_NAME%'" || (
     echo Error: Failed to zip %LIB_NAME%.
+    exit /b 1
+)
+
+echo Zipping %SERVICE_NAME% into %SERVICE_ZIP%...
+powershell -command "Compress-Archive -Force -Path '%OUTPUT_DIR%%SERVICE_NAME%' -DestinationPath '%OUTPUT_DIR%%SERVICE_ZIP%'" || (
+    echo Error: Failed to zip %SERVICE_NAME%.
     exit /b 1
 )
 
@@ -50,6 +65,10 @@ powershell -command "Compress-Archive -Force -Path '%OUTPUT_DIR%%LIB_NAME%' -Des
 echo Cleaning up: removing %LIB_NAME%...
 del "%OUTPUT_DIR%/%LIB_NAME%" || (
     echo Error: Failed to remove %LIB_NAME%.
+    exit /b 1
+)
+del "%OUTPUT_DIR%/%SERVICE_NAME%" || (
+    echo Error: Failed to remove %SERVICE_NAME%.
     exit /b 1
 )
 

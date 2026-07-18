@@ -1,5 +1,3 @@
-
-
 package ios
 
 import (
@@ -21,12 +19,9 @@ var (
 	cpuMutex    sync.Mutex
 )
 
-
 func StartGRPCIOS() bool {
 	return server.StartGRPCServer()
 }
-
-
 
 func StartCoreIOS(coreName string, dir string, config string, memory int32, isString bool, proxyPort int32) string {
 	ctx := context.Background()
@@ -48,13 +43,11 @@ func StartCoreIOS(coreName string, dir string, config string, memory int32, isSt
 	return "true"
 }
 
-
 func StopCoreIOS() bool {
 	ctx := context.Background()
 	_, err := server.HandleStopCore(ctx, &proxycoreproto.Empty{})
 	return err == nil
 }
-
 
 func IsCoreRunningIOS() bool {
 	ctx := context.Background()
@@ -65,7 +58,6 @@ func IsCoreRunningIOS() bool {
 	return resp.Message
 }
 
-
 func GetVersionIOS() string {
 	ctx := context.Background()
 	resp, err := server.HandleGetVersion(ctx, &proxycoreproto.Empty{})
@@ -75,9 +67,12 @@ func GetVersionIOS() string {
 	return resp.Message
 }
 
-
 func MeasurePingIOS(urls string) string {
-	ctx := context.Background()
+	// Apple app messages cannot cancel an in-flight gomobile call. Bound the
+	// native operation so a timed-out candidate cannot hold the core mutex and
+	// delay the next fallback transport indefinitely.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
 
 	urlList := []string{}
 	for _, u := range strings.Split(urls, ",") {
@@ -100,7 +95,6 @@ func MeasurePingIOS(urls string) string {
 	return strings.Join(delays, ",")
 }
 
-
 func FetchLogsIOS() string {
 	ctx := context.Background()
 	resp, err := server.HandleFetchLogs(ctx, &proxycoreproto.Empty{})
@@ -110,19 +104,16 @@ func FetchLogsIOS() string {
 	return resp.Logs
 }
 
-
 func ClearLogsIOS() {
 	ctx := context.Background()
 	_, _ = server.HandleClearLogs(ctx, &proxycoreproto.Empty{})
 }
-
 
 func GetMemoryUsageIOS() string {
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
 	return fmt.Sprintf("%d", m.Alloc)
 }
-
 
 func GetCpuUsageIOS() string {
 	cpuMutex.Lock()

@@ -1,4 +1,4 @@
-
+//go:build unix
 
 package engine
 

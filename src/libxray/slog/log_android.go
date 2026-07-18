@@ -1,14 +1,10 @@
-
-
 package log
 
-
-
-
-
-
-
-
+/*
+#cgo LDFLAGS: -llog
+#include <android/log.h>
+#include <stdlib.h>
+*/
 import "C"
 import (
 	"unsafe"
@@ -42,13 +38,14 @@ func (a *androidLogger) Handle(msg log.Message) {
 		message = msg.String()
 	}
 
-	WriteLogToBuffer(message) 
+	WriteLogToBuffer(message)
 
 	cmsg := C.CString(message)
+	tag := C.CString("xray")
 	defer C.free(unsafe.Pointer(cmsg))
-	C.__android_log_write(C.int(priority), C.CString("xray"), cmsg)
+	defer C.free(unsafe.Pointer(tag))
+	C.__android_log_write(C.int(priority), tag, cmsg)
 }
-
 
 func registerPlatformLogger() log.Handler {
 	return &androidLogger{}

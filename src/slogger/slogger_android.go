@@ -1,14 +1,10 @@
-
-
 package slogger
 
-
-
-
-
-
-
-
+/*
+#cgo LDFLAGS: -llog
+#include <android/log.h>
+#include <stdlib.h>
+*/
 import "C"
 import (
 	"bytes"
@@ -30,7 +26,7 @@ func (h *MultiplatformConsoleHandler) handle(ctx context.Context, r slog.Record)
 		Level: h.opts.Level,
 		ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
 			if (a.Key == slog.TimeKey || a.Key == slog.LevelKey) && len(groups) == 0 {
-				return slog.Attr{} 
+				return slog.Attr{}
 			}
 			return a
 		},
@@ -47,8 +43,10 @@ func (h *MultiplatformConsoleHandler) handle(ctx context.Context, r slog.Record)
 	}
 
 	cstr := C.CString(string(buf.Bytes()))
-	C.__android_log_write(C.int(aLogLevel), C.CString("proxy_core"), cstr)
-	C.free(unsafe.Pointer(cstr))
+	tag := C.CString("proxy_core")
+	defer C.free(unsafe.Pointer(cstr))
+	defer C.free(unsafe.Pointer(tag))
+	C.__android_log_write(C.int(aLogLevel), tag, cstr)
 
 	return nil
 }

@@ -1,14 +1,10 @@
-
-
 package liboutline
 
-
-
-
-
-
-
-
+/*
+#cgo LDFLAGS: -llog
+#include <android/log.h>
+#include <stdlib.h>
+*/
 import "C"
 import (
 	"io"
@@ -21,11 +17,12 @@ type androidLogWriter struct{}
 
 func (androidLogWriter) Write(p []byte) (n int, err error) {
 	cstr := C.CString(string(p))
-	C.__android_log_write(C.ANDROID_LOG_INFO, C.CString("outline"), cstr)
-	C.free(unsafe.Pointer(cstr))
+	tag := C.CString("outline")
+	defer C.free(unsafe.Pointer(cstr))
+	defer C.free(unsafe.Pointer(tag))
+	C.__android_log_write(C.ANDROID_LOG_INFO, tag, cstr)
 	return len(p), nil
 }
-
 
 func (osrv *OutlineService) initLogger() {
 	level := slog.LevelDebug
@@ -34,7 +31,7 @@ func (osrv *OutlineService) initLogger() {
 	h := slog.NewTextHandler(w, &slog.HandlerOptions{
 		Level: level,
 		ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
-			
+
 			if a.Key == slog.TimeKey && len(groups) == 0 {
 				return slog.Attr{}
 			}

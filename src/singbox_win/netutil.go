@@ -1,4 +1,4 @@
-
+//go:build windows
 
 package singbox_win
 
@@ -7,9 +7,6 @@ import (
 	"net"
 	"strings"
 )
-
-
-
 
 func interfaceNameByIPImpl(ip string) (string, error) {
 	ifs, err := net.Interfaces()

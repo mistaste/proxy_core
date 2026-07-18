@@ -1,4 +1,4 @@
-
+//go:build !android
 
 package log
 
@@ -19,7 +19,6 @@ func (l *defaultLogger) Handle(msg log.Message) {
 	}
 	WriteLogToBuffer(message)
 }
-
 
 func registerPlatformLogger() log.Handler {
 	return &defaultLogger{}
