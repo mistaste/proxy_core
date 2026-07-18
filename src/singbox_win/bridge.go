@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	box "github.com/sagernet/sing-box"
 	"github.com/sagernet/sing-box/include"
@@ -33,7 +34,7 @@ type winRoute struct {
 	addedException   bool
 }
 
-func StartBridge(adapterName, socksAddr, serverIP string, mtu int) error {
+func StartBridge(adapterName, socksAddr, serverIP string, mtu int, dnsServers []string) error {
 	mu.Lock()
 	defer mu.Unlock()
 
@@ -92,6 +93,11 @@ func StartBridge(adapterName, socksAddr, serverIP string, mtu int) error {
 		}
 	}
 
+	if err := configureAdapterDNSWithRetry(adapterName, dnsServers); err != nil {
+		stopBridgeLocked()
+		return err
+	}
+
 	started = true
 	return nil
 }
@@ -102,6 +108,10 @@ func StopBridge() {
 	if !started {
 		return
 	}
+	stopBridgeLocked()
+}
+
+func stopBridgeLocked() {
 	if instance != nil {
 		_ = instance.Close()
 		instance = nil
@@ -113,6 +123,52 @@ func StopBridge() {
 	}
 	routeInfo = winRoute{}
 	started = false
+}
+
+func configureAdapterDNSWithRetry(adapterName string, dnsServers []string) error {
+	if len(dnsServers) == 0 {
+		return fmt.Errorf("configure DNS: no servers supplied by the service")
+	}
+
+	const attempts = 5
+	var lastErr error
+	for attempt := 1; attempt <= attempts; attempt++ {
+		lastErr = configureAdapterDNS(adapterName, dnsServers)
+		if lastErr == nil {
+			return nil
+		}
+		if attempt < attempts {
+			time.Sleep(300 * time.Millisecond)
+		}
+	}
+	return fmt.Errorf("configure DNS for adapter %q after %d attempts: %w",
+		adapterName, attempts, lastErr)
+}
+
+func configureAdapterDNS(adapterName string, dnsServers []string) error {
+	if err := runNetsh(
+		"interface", "ipv4", "set", "dnsservers",
+		"name="+adapterName,
+		"source=static",
+		"address="+dnsServers[0],
+		"register=none",
+		"validate=no",
+	); err != nil {
+		return err
+	}
+
+	for i, server := range dnsServers[1:] {
+		if err := runNetsh(
+			"interface", "ipv4", "add", "dnsservers",
+			"name="+adapterName,
+			"address="+server,
+			"index="+strconv.Itoa(i+2),
+			"validate=no",
+		); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func IsStarted() bool {

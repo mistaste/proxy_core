@@ -16,6 +16,7 @@ import (
 
 	"segment/libtun"
 	singbox "segment/singbox_win"
+	"segment/windns"
 )
 
 const PipeName = `\\.\pipe\guardex-svc`
@@ -36,10 +37,11 @@ type Response struct {
 }
 
 type StartVPNParams struct {
-	Adapter string `json:"adapter"`
-	Proxy   string `json:"proxy"`
-	Server  string `json:"server"`
-	MTU     int    `json:"mtu"`
+	Adapter string   `json:"adapter"`
+	Proxy   string   `json:"proxy"`
+	Server  string   `json:"server"`
+	MTU     int      `json:"mtu"`
+	DNS     []string `json:"dns,omitempty"`
 }
 
 type Server struct {
@@ -163,8 +165,12 @@ func (s *Server) dispatch(req *Request) Response {
 		if p.Proxy == "" {
 			return Response{ID: req.ID, OK: false, Error: "proxy is required"}
 		}
+		dnsServers, err := windns.NormalizeServers(p.DNS)
+		if err != nil {
+			return Response{ID: req.ID, OK: false, Error: "invalid dns servers: " + err.Error()}
+		}
 
-		if err := singbox.StartBridge(p.Adapter, p.Proxy, p.Server, p.MTU); err != nil {
+		if err := singbox.StartBridge(p.Adapter, p.Proxy, p.Server, p.MTU, dnsServers); err != nil {
 			return Response{ID: req.ID, OK: false, Error: err.Error()}
 		}
 		return Response{ID: req.ID, OK: true}

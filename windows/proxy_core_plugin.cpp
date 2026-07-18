@@ -220,6 +220,23 @@ int GetIntArg(const flutter::EncodableMap* args,
   return fallback;
 }
 
+bool GetStringListArg(const flutter::EncodableMap* args,
+                      const std::string& key,
+                      std::vector<std::string>* values) {
+  auto it = args->find(flutter::EncodableValue(key));
+  if (it == args->end()) return true;
+  auto* list = std::get_if<flutter::EncodableList>(&it->second);
+  if (list == nullptr) return false;
+
+  values->reserve(list->size());
+  for (const auto& value : *list) {
+    auto* string_value = std::get_if<std::string>(&value);
+    if (string_value == nullptr) return false;
+    values->push_back(*string_value);
+  }
+  return true;
+}
+
 
 std::wstring GuardexSvcPath() {
   wchar_t buf[MAX_PATH];
@@ -434,9 +451,14 @@ void ProxyCorePlugin::HandleMethodCall(
     std::string adapter = GetStringArg(args, "adapterName", "Guardex");
     std::string proxy = GetStringArg(args, "proxyAddress");
     std::string server = GetStringArg(args, "serverIP");
+    std::vector<std::string> dns_servers;
     int mtu = GetIntArg(args, "mtu", 1500);
     if (proxy.empty()) {
       result->Error("bad_args", "proxyAddress is required");
+      return;
+    }
+    if (!GetStringListArg(args, "dnsServers", &dns_servers)) {
+      result->Error("bad_args", "dnsServers must be a list of strings");
       return;
     }
 
@@ -444,7 +466,13 @@ void ProxyCorePlugin::HandleMethodCall(
     params << "{\"adapter\":\"" << EscapeJson(adapter) << "\","
            << "\"proxy\":\"" << EscapeJson(proxy) << "\","
            << "\"server\":\"" << EscapeJson(server) << "\","
-           << "\"mtu\":" << mtu << "}";
+           << "\"mtu\":" << mtu << ","
+           << "\"dns\":[";
+    for (size_t i = 0; i < dns_servers.size(); ++i) {
+      if (i != 0) params << ",";
+      params << "\"" << EscapeJson(dns_servers[i]) << "\"";
+    }
+    params << "]}";
     std::string params_s = params.str();
 
     std::shared_ptr<flutter::MethodResult<flutter::EncodableValue>>

@@ -1,6 +1,6 @@
 name: proxy_core
 description: "Proxy Core plugin for Flutter apps providing xray, singbox and ... implementation"
-version: 7.2.0
+version: 7.2.1
 homepage: none
 
 environment:
