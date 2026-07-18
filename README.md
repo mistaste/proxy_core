@@ -146,7 +146,7 @@ Flutter app and perform these extra steps for VPN mode:
    PacketTunnel directory (in the root of the iOS directory) and copy the contents from the
    PacketTunnelProvider.sample.swift file located in the repository root
 
-For macOS, add this repository as a Swift Package at version `7.1.0` and link its
+For macOS, add this repository as a Swift Package at version `7.2.1` and link its
 `ProxyCoreKit` product, Tun2SocksKit, and `libresolv.tbd` to the Packet Tunnel extension target.
 The release artifact is universal (arm64 and x86_64) and has a minimum deployment target of
 macOS 12.0. Maintainers can reproduce it with `./scripts/build_mac.sh`; the script prints the

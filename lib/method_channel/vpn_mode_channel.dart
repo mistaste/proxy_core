@@ -7,60 +7,57 @@ mixin class VpnModeChannelMixin {
 
   bool _isVpnRunning = false;
 
-  
   bool get isVPNRunning => _isVpnRunning;
 
-  
   Future<ProxyCoreConfig> prepareConfigForVpnIfNeeded(
       ProxyCoreConfig config) async {
     if (config.vpnMode) {
       await _prepareVpnProfile();
-      final fd = await _startVPN(config.blockedApps);
+      final fd = await _startVPN(
+        config.blockedApps,
+        config.isString ? config.config : null,
+      );
       config.parcelFileId = fd;
     }
     return config;
   }
 
-  
-  Future<int> _startVPN(List<String>? blockedApps) async {
+  Future<int> _startVPN(
+    List<String>? blockedApps,
+    String? xrayConfig,
+  ) async {
     final int fd = await _methCh.invokeMethod(
       VpnModeMethods.startVPN.name,
       <String, dynamic>{
         if (blockedApps != null && blockedApps.isNotEmpty)
           'blockedApps': blockedApps,
+        if (xrayConfig != null) 'xrayConfig': xrayConfig,
       },
     );
     await setVpnStatus();
     return fd;
   }
 
-  
   Future stopVPN() async {
     await _methCh.invokeMethod(VpnModeMethods.stopVPN.name);
     await setVpnStatus();
   }
 
-  
   Future<bool> setVpnStatus() async {
     final result = await _methCh.invokeMethod(VpnModeMethods.isVPNRunning.name);
-    
+
     _isVpnRunning = result == true || result == 1;
     return _isVpnRunning;
   }
 
-  
   Future<void> _prepareVpnProfile() async =>
       await _methCh.invokeMethod(VpnModeMethods.prepare.name);
 
-  
   Future<void> stopAnyRunningVPN() async {
     await _prepareVpnProfile();
     await stopVPN();
   }
 
-  
-  
-  
   Future<Map<String, bool>> windowsServiceStatus() async {
     final dynamic raw = await _methCh.invokeMethod('serviceStatus');
     if (raw is Map) {
@@ -72,33 +69,19 @@ mixin class VpnModeChannelMixin {
     return <String, bool>{'installed': false, 'running': false};
   }
 
-  
-  
-  
-  
-  
-  
   Future<void> ensureWindowsService() async {
     await _methCh.invokeMethod('ensureService');
   }
 
-  
   Future<void> uninstallWindowsService() async {
     await _methCh.invokeMethod('uninstallService');
   }
 
-  
-  
-  
-  
-  
-  
-  
-  
   Future<void> startVPNWindows({
     required String adapterName,
     required String proxyAddress,
     required String serverIP,
+    List<String> dnsServers = const <String>[],
     int mtu = 1500,
   }) async {
     await _methCh.invokeMethod(
@@ -107,6 +90,7 @@ mixin class VpnModeChannelMixin {
         'adapterName': adapterName,
         'proxyAddress': proxyAddress,
         'serverIP': serverIP,
+        'dnsServers': dnsServers,
         'mtu': mtu,
       },
     );

@@ -64,6 +64,7 @@ class ProxyCore {
     required String adapterName,
     required String proxyAddress,
     required String serverIP,
+    List<String> dnsServers = const <String>[],
     int mtu = 1500,
   }) async {
     if (!Platform.isWindows) return;
@@ -72,6 +73,7 @@ class ProxyCore {
         adapterName: adapterName,
         proxyAddress: proxyAddress,
         serverIP: serverIP,
+        dnsServers: dnsServers,
         mtu: mtu,
       );
     }
