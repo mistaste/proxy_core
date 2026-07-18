@@ -1,12 +1,12 @@
 
 Pod::Spec.new do |s|
   s.name             = 'proxy_core'
-  s.version          = '3.0.0'
-  s.summary          = 'A new Flutter FFI plugin project.'
-  s.description      = 'A new Flutter FFI plugin project.'
-  s.homepage         = 'http://example.com'
+  s.version          = '7.2.0'
+  s.summary          = 'Guardex cross-platform proxy core bridge.'
+  s.description      = 'Runs the Guardex Xray core inside an iOS Packet Tunnel.'
+  s.homepage         = 'https://github.com/mistaste/proxy_core'
   s.license          = { :file => '../LICENSE' }
-  s.author           = { 'Your Company' => 'email@example.com' }
+  s.author           = { 'Osyris Corp' => 'support@guardex-vpn.com' }
   s.source           = { :path => '.' }
   s.platform         = :ios, '15.6'
 

@@ -1,4 +1,4 @@
-
+//go:build !android
 
 package slogger
 

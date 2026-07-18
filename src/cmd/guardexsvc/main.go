@@ -1,15 +1,4 @@
-
-
-
-
-
-
-
-
-
-
-
-
+//go:build windows
 
 package main
 
@@ -83,16 +72,14 @@ func setupFileLog() {
 	}
 	log.SetOutput(f)
 	log.SetFlags(log.LstdFlags | log.Lmicroseconds)
-	
-	
-	
+
 	os.Stdout = f
 	os.Stderr = f
 }
 
 func main() {
 	if len(os.Args) < 2 {
-		
+
 		setupFileLog()
 		log.Println("guardexsvc: starting (SCM mode)")
 		defer func() {
@@ -166,10 +153,10 @@ func installService() error {
 	}
 
 	s, err := m.CreateService(serviceName, exe, mgr.Config{
-		DisplayName:      serviceDisplayName,
-		Description:      serviceDescription,
-		StartType:        mgr.StartAutomatic,
-		ErrorControl:     mgr.ErrorNormal,
+		DisplayName:  serviceDisplayName,
+		Description:  serviceDescription,
+		StartType:    mgr.StartAutomatic,
+		ErrorControl: mgr.ErrorNormal,
 	})
 	if err != nil {
 		return err

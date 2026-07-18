@@ -1,6 +1,6 @@
 Pod::Spec.new do |s|
   s.name             = 'proxy_core'
-  s.version          = '7.1.0'
+  s.version          = '7.2.0'
   s.summary          = 'NetworkExtension bridge for Proxy Core on macOS.'
   s.description      = <<-DESC
 Controls a macOS Packet Tunnel extension from Flutter. The native Go core is

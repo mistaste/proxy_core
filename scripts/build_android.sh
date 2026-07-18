@@ -10,7 +10,8 @@ NC='\033[0m'
 
 echo -e "${BLUE}=== Building .so lib and header file for Android ARM64 and AMD64, and running ffigen ===${NC}"
 
-SCRIPT_DIR="$(dirname "$0")"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 BUILD_DIR="$SCRIPT_DIR/.android_build"
 ARM64_DIR="$BUILD_DIR/arm64"
 AMD64_DIR="$BUILD_DIR/amd64"
@@ -21,8 +22,8 @@ handle_error() {
 }
 
 change_directory() {
-    echo -e "${CYAN}Changing directory to $SCRIPT_DIR/../src...${NC}"
-    cd "$SCRIPT_DIR/../src" || handle_error "Failed to change directory to src."
+    echo -e "${CYAN}Changing directory to $ROOT_DIR/src...${NC}"
+    cd "$ROOT_DIR/src" || handle_error "Failed to change directory to src."
 }
 
 set_ndk_path() {
@@ -64,10 +65,17 @@ build_go_project() {
     GOOS=android \
     CGO_ENABLED=1 \
     CC="$cc" \
-    go build -buildmode=c-shared -v -ldflags="-s -w" -trimpath -o "$output_dir/libproxy_core.so" cmd/main.go
+    go build -buildmode=c-shared -v \
+      -ldflags="-s -w -extldflags=-Wl,-z,max-page-size=16384,-z,common-page-size=16384" \
+      -trimpath -o "$output_dir/libproxy_core.so" ./cmd
 
     if [ $? -ne 0 ]; then
         handle_error "$arch build failed."
+    fi
+
+    if ! "${NDK_PATH}llvm-readelf" -lW "$output_dir/libproxy_core.so" \
+      | awk '$1 == "LOAD" && $NF != "0x4000" { bad = 1 } END { exit bad }'; then
+        handle_error "$arch build is not aligned for 16 KiB Android pages."
     fi
 
     echo -e "${GREEN}$arch build successful!${NC} Output saved to $output_dir/libproxy_core.so"

@@ -1,4 +1,4 @@
-
+//go:build unix && !linux
 
 package tun
 
@@ -7,7 +7,7 @@ import (
 )
 
 const (
-	offset     = 4 
+	offset     = 4
 	defaultMTU = 1500
 )
 

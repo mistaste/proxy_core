@@ -1,3 +1,17 @@
+# 7.2.0
+- Fix: Verify sustained tunnel egress by consuming up to 64 KiB of each probe
+  response instead of accepting HTTP headers as proof of connectivity.
+- Fix: Close every probe response body immediately to avoid retaining
+  connections while evaluating fallback candidates.
+- Fix: Bound native probe lifetime so a failed method cannot stall the next
+  transport fallback.
+- Fix: Restore platform build constraints and reproducible Android, iOS,
+  macOS, and Windows release builds.
+- Fix: Ship 16 KiB page-aligned 64-bit Android libraries for current Google
+  Play requirements and remove invalid 32-bit ABI placeholders.
+- Fix: Rebuild the Windows core DLL and Guardex Wintun service from the same
+  source revision.
+
 # 7.1.0
 - Feature: Add a real macOS NetworkExtension bridge backed by a Packet Tunnel.
 - Feature: Add the cross-platform `setAppleTunnelInfo()` API while retaining

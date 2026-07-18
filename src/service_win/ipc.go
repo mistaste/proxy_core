@@ -1,8 +1,4 @@
-
-
-
-
-
+//go:build windows
 
 package service_win
 
@@ -22,27 +18,15 @@ import (
 	singbox "segment/singbox_win"
 )
 
-
-
 const PipeName = `\\.\pipe\guardex-svc`
 
-
-
-
-
-
-
-
 const pipeSDDL = "D:P(A;;GA;;;BA)(A;;GRGW;;;IU)"
-
-
 
 type Request struct {
 	ID     uint64          `json:"id"`
 	Method string          `json:"method"`
 	Params json.RawMessage `json:"params,omitempty"`
 }
-
 
 type Response struct {
 	ID     uint64      `json:"id"`
@@ -51,26 +35,19 @@ type Response struct {
 	Result interface{} `json:"result,omitempty"`
 }
 
-
 type StartVPNParams struct {
-	Adapter  string `json:"adapter"`
-	Proxy    string `json:"proxy"`
-	Server   string `json:"server"`
-	MTU      int    `json:"mtu"`
+	Adapter string `json:"adapter"`
+	Proxy   string `json:"proxy"`
+	Server  string `json:"server"`
+	MTU     int    `json:"mtu"`
 }
-
-
 
 type Server struct {
 	mu sync.Mutex
 	ln net.Listener
 }
 
-
 func NewServer() *Server { return &Server{} }
-
-
-
 
 func (s *Server) Run(ctx context.Context) error {
 	cfg := &winio.PipeConfig{
@@ -98,8 +75,7 @@ func (s *Server) Run(ctx context.Context) error {
 				return nil
 			}
 			log.Printf("accept: %v", err)
-			
-			
+
 			select {
 			case <-ctx.Done():
 				return nil
@@ -112,7 +88,7 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 }
 
-const maxRequestBytes = 64 * 1024 
+const maxRequestBytes = 64 * 1024
 
 func (s *Server) serveConn(conn net.Conn) {
 	defer conn.Close()
@@ -159,8 +135,7 @@ func writeResp(w *bufio.Writer, resp Response) {
 }
 
 func (s *Server) dispatch(req *Request) Response {
-	
-	
+
 	switch req.Method {
 	case "ping":
 		return Response{ID: req.ID, OK: true, Result: "pong"}
@@ -188,9 +163,7 @@ func (s *Server) dispatch(req *Request) Response {
 		if p.Proxy == "" {
 			return Response{ID: req.ID, OK: false, Error: "proxy is required"}
 		}
-		
-		
-		
+
 		if err := singbox.StartBridge(p.Adapter, p.Proxy, p.Server, p.MTU); err != nil {
 			return Response{ID: req.ID, OK: false, Error: err.Error()}
 		}
@@ -205,15 +178,11 @@ func (s *Server) dispatch(req *Request) Response {
 	}
 }
 
-
-
 func StopActiveSession() {
 	if singbox.IsStarted() {
 		singbox.StopBridge()
 	}
-	
-	
-	
+
 	if libtun.IsStarted() {
 		libtun.Stop()
 	}

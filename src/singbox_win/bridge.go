@@ -1,12 +1,4 @@
-
-
-
-
-
-
-
-
-
+//go:build windows
 
 package singbox_win
 
@@ -34,27 +26,12 @@ var (
 	routeInfo winRoute
 )
 
-
-
-
 type winRoute struct {
 	serverIP         string
 	origGateway      string
 	origInterfaceIdx string
 	addedException   bool
 }
-
-
-
-
-
-
-
-
-
-
-
-
 
 func StartBridge(adapterName, socksAddr, serverIP string, mtu int) error {
 	mu.Lock()
@@ -99,15 +76,12 @@ func StartBridge(adapterName, socksAddr, serverIP string, mtu int) error {
 	instance = b
 	routeInfo = winRoute{serverIP: serverIP}
 
-	
-	
-	
 	if serverIP != "" {
 		gw, ifIdx, e := defaultRouteInfo(adapterName)
 		if e == nil {
 			routeInfo.origGateway = gw
 			routeInfo.origInterfaceIdx = ifIdx
-			
+
 			_ = runNetsh("interface", "ipv4", "delete", "route",
 				serverIP+"/32", "interface="+ifIdx)
 			if e := runNetsh("interface", "ipv4", "add", "route",
@@ -121,9 +95,6 @@ func StartBridge(adapterName, socksAddr, serverIP string, mtu int) error {
 	started = true
 	return nil
 }
-
-
-
 
 func StopBridge() {
 	mu.Lock()
@@ -144,23 +115,14 @@ func StopBridge() {
 	started = false
 }
 
-
 func IsStarted() bool {
 	mu.Lock()
 	defer mu.Unlock()
 	return started
 }
 
-
-
-
-
-
 func buildConfig(adapter, socksHost string, socksPort, mtu int) []byte {
-	
-	
-	
-	
+
 	return fmt.Appendf(nil, `{
   "log": {"level": "warn", "disabled": false},
   "inbounds": [{
@@ -187,15 +149,10 @@ func buildConfig(adapter, socksHost string, socksPort, mtu int) []byte {
 }`, adapter, mtu, socksHost, socksPort)
 }
 
-
-
-
-
-
 type routeCandidate struct {
-	gateway  string
+	gateway   string
 	ifaceName string
-	metric   int
+	metric    int
 }
 
 func defaultRouteInfo(ourAdapter string) (gateway, ifaceName string, err error) {
@@ -205,7 +162,7 @@ func defaultRouteInfo(ourAdapter string) (gateway, ifaceName string, err error) 
 	if err != nil {
 		return "", "", err
 	}
-	
+
 	var candidates []routeCandidate
 	for _, line := range strings.Split(string(out), "\n") {
 		fields := strings.Fields(line)
@@ -219,7 +176,7 @@ func defaultRouteInfo(ourAdapter string) (gateway, ifaceName string, err error) 
 			continue
 		}
 		if strings.EqualFold(ifName, ourAdapter) {
-			
+
 			continue
 		}
 		metric := 9999
@@ -231,8 +188,7 @@ func defaultRouteInfo(ourAdapter string) (gateway, ifaceName string, err error) 
 	if len(candidates) == 0 {
 		return "", "", fmt.Errorf("no original default route found")
 	}
-	
-	
+
 	sort.Slice(candidates, func(i, j int) bool {
 		return candidates[i].metric < candidates[j].metric
 	})
@@ -240,8 +196,7 @@ func defaultRouteInfo(ourAdapter string) (gateway, ifaceName string, err error) 
 }
 
 func interfaceNameByIP(ip string) (string, error) {
-	
-	
+
 	return interfaceNameByIPImpl(ip)
 }
 

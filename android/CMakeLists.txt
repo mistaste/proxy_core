@@ -5,6 +5,9 @@ project(fdsan_workaround C)
 add_library(fdsan_workaround SHARED src/main/cpp/fdsan_workaround.c)
 find_library(log-lib log)
 target_link_libraries(fdsan_workaround ${log-lib} dl)
+target_link_options(fdsan_workaround PRIVATE
+    "-Wl,-z,max-page-size=16384"
+    "-Wl,-z,common-page-size=16384")
 
 # Set the destination directory for the organized .so files (jniLibs)
 set(LibRoot "${CMAKE_CURRENT_SOURCE_DIR}/src/main/jniLibs")
@@ -23,8 +26,6 @@ else()
 
     # Ensure the jniLibs subdirectories exist
     file(MAKE_DIRECTORY ${LibRoot}/arm64-v8a)
-    file(MAKE_DIRECTORY ${LibRoot}/armeabi-v7a)
-    file(MAKE_DIRECTORY ${LibRoot}/x86)
     file(MAKE_DIRECTORY ${LibRoot}/x86_64)
 
     # Execute the build script
@@ -41,20 +42,17 @@ else()
     set(ARM64_SO_FILE "${ProxyBuildRoot}/.android_build/arm64/libproxy_core.so")
     set(AMD64_SO_FILE "${ProxyBuildRoot}/.android_build/amd64/libproxy_core.so")
 
-    # Copy the ARM64 .so file to both arm64-v8a and armeabi-v7a folders in jniLibs
+    # The Go core is built only for the supported 64-bit Android ABIs.
     if(EXISTS ${ARM64_SO_FILE})
         file(COPY ${ARM64_SO_FILE} DESTINATION ${LibRoot}/arm64-v8a)
-        file(COPY ${ARM64_SO_FILE} DESTINATION ${LibRoot}/armeabi-v7a)
-        message(STATUS "Copied ${ARM64_SO_FILE} to ${LibRoot}/arm64-v8a and ${LibRoot}/armeabi-v7a")
+        message(STATUS "Copied ${ARM64_SO_FILE} to ${LibRoot}/arm64-v8a")
     else()
         message(FATAL_ERROR "ARM64 .so file not found after build: ${ARM64_SO_FILE}")
     endif()
 
-    # Copy the AMD64 .so file to both x86 and x86_64 folders in jniLibs
     if(EXISTS ${AMD64_SO_FILE})
-        file(COPY ${AMD64_SO_FILE} DESTINATION ${LibRoot}/x86)
         file(COPY ${AMD64_SO_FILE} DESTINATION ${LibRoot}/x86_64)
-        message(STATUS "Copied ${AMD64_SO_FILE} to ${LibRoot}/x86 and ${LibRoot}/x86_64")
+        message(STATUS "Copied ${AMD64_SO_FILE} to ${LibRoot}/x86_64")
     else()
         message(FATAL_ERROR "AMD64 .so file not found after build: ${AMD64_SO_FILE}")
     endif()

@@ -1,4 +1,4 @@
-
+//go:build debug
 
 package restapi
 
