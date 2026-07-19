@@ -1,6 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:ffi' as ffi;
 import 'dart:io';
+import 'dart:math';
 
+import 'package:ffi/ffi.dart';
 import 'package:proxy_core/constants/grpc_channel_config.dart';
 import 'package:proxy_core/ffi/ffi.dart';
 import 'package:proxy_core/gen/bindings/ProxyCoreService.pbgrpc.dart';
@@ -40,17 +44,27 @@ class ProxyCoreBaseImpl
   }
 
   void _initializeGrpcServer() {
+    final Random secureRandom = Random.secure();
+    final String authToken = base64UrlEncode(
+      List<int>.generate(32, (_) => secureRandom.nextInt(256)),
+    );
+    final ffi.Pointer<Utf8> nativeToken = authToken.toNativeUtf8();
     try {
-      final result = nativeLib.GRPCSERVER();
-      if (result < 1) {
+      final int port = nativeLib.GRPCSERVER(nativeToken.cast<ffi.Char>());
+      if (port < 1 || port > 65535) {
         throw ProxyCoreException.message(
           'GRPC server is not available/GRPC start failed.',
         );
       }
-      _grpcClient = ProxyCoreClient(grpcChannelConfig);
+      _grpcClient = ProxyCoreClient(
+        createGrpcChannel(port),
+        options: createGrpcCallOptions(authToken),
+      );
       _isGrpcServerInitialized = true;
     } catch (e, stackTrace) {
       throw ProxyCoreException(e, stackTrace: stackTrace);
+    } finally {
+      calloc.free(nativeToken);
     }
   }
 
@@ -95,7 +109,6 @@ class ProxyCoreBaseImpl
       await _grpcClient.startCore(finalConfig.toGrpcModel());
       await _onCoreStateChanged?.call(await isRunning);
 
-      
       if (finalConfig.vpnMode) _startVpnStatusPolling();
     });
   }

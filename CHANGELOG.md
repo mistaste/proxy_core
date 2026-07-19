@@ -1,3 +1,26 @@
+# 7.2.2
+- Security: Replace the unauthenticated fixed-port local gRPC bridge with a
+  synchronously-bound ephemeral loopback endpoint and a 256-bit process-local
+  bearer credential.
+- Security: Remove gRPC reflection from production native libraries.
+- Security: Disable the obsolete Apple loopback gRPC entry point; Apple
+  clients continue to use NetworkExtension provider messages exclusively.
+- Security: Update Go networking and cryptography dependencies; the current
+  `govulncheck` database reports no reachable vulnerabilities.
+- Fix: Enforce full-tunnel routing on iOS and macOS, including local and IPv6
+  traffic, instead of relying on platform split-tunnel defaults.
+- Fix: Enable IPv6 routing and strict Windows TUN routing to prevent ordinary
+  multihomed DNS and IPv6 leaks.
+- Build: Rebuild Android and Windows native artifacts from the same source
+  revision with 16 KiB Android page alignment retained.
+
+# 7.2.1
+- Feature: Forward the user's numeric DNS selection to Android and the
+  privileged Windows VPN service.
+- Security: Validate DNS addresses at every native IPC boundary and retain a
+  safe Cloudflare fallback for older clients.
+- Build: Add Android and Windows IPC regression coverage.
+
 # 7.2.0
 - Fix: Verify sustained tunnel egress by consuming up to 64 KiB of each probe
   response instead of accepting HTTP headers as proof of connectivity.

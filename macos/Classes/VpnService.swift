@@ -289,7 +289,12 @@ final class VpnService: VpnServiceProtocol {
     tunnelProtocol.providerConfiguration = [
       "config": try JSONSerialization.data(withJSONObject: storedConfiguration)
     ]
-    tunnelProtocol.excludeLocalNetworks = true
+
+    // Guardex is a full-tunnel VPN. Make the routing policy explicit so
+    // locally-installed routes cannot silently bypass the packet tunnel.
+    tunnelProtocol.includeAllNetworks = true
+    tunnelProtocol.enforceRoutes = true
+    tunnelProtocol.excludeLocalNetworks = false
 
     manager.protocolConfiguration = tunnelProtocol
     manager.isEnabled = true

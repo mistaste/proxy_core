@@ -87,7 +87,7 @@ typedef struct { void *data; GoInt len; GoInt cap; } GoSlice;
 extern "C" {
 #endif
 
-extern GoUint8 GRPCSERVER(void);
+extern int GRPCSERVER(char* authToken);
 extern void ENFORCE_BINDING(void);
 extern int StartVPNWindows(char* adapterName, char* proxyAddress, char* serverIP, int mtu);
 extern int StopVPNWindows(void);
