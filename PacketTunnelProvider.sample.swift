@@ -236,6 +236,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     
     private func createNetworkSettings(mtu: Int, ipv4Address: String, ipv6Address: String) -> NEPacketTunnelNetworkSettings {
         let networkSettings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: TunnelDefaults.tunnelAddress)
+        networkSettings.enforceRoutes = true
         networkSettings.mtu = NSNumber(value: mtu)
 
         

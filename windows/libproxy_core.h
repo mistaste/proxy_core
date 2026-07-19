@@ -86,7 +86,7 @@ extern "C" {
 extern int StartVPNWindows(char* adapterName, char* proxyAddress, char* serverIP, int mtu);
 extern int StopVPNWindows(void);
 extern int IsVPNRunning(void);
-extern GoUint8 GRPCSERVER(void);
+extern int GRPCSERVER(char* authToken);
 extern void ENFORCE_BINDING(void);
 
 #ifdef __cplusplus

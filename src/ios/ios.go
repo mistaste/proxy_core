@@ -20,7 +20,10 @@ var (
 )
 
 func StartGRPCIOS() bool {
-	return server.StartGRPCServer()
+	// Kept as a fail-closed compatibility symbol. Apple clients communicate
+	// with the Packet Tunnel through provider messages, so exposing a second
+	// loopback control plane would only add attack surface.
+	return false
 }
 
 func StartCoreIOS(coreName string, dir string, config string, memory int32, isString bool, proxyPort int32) string {
