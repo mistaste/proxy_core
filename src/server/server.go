@@ -2,10 +2,12 @@ package server
 
 import (
 	"context"
+	"crypto/subtle"
 	"fmt"
 	"log/slog"
 	"net"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -13,20 +15,22 @@ import (
 	"segment/liboutline"
 	"segment/libtun"
 	"segment/libxray"
+	"segment/proxycoreproto"
 	"segment/slogger"
 
-	
-	"segment/proxycoreproto"
-
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/reflection"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 )
 
 var (
 	isVpnMode       bool
 	wg              sync.WaitGroup
 	isServerStarted bool
-	serverError     error
+	serverPort      int
+	serverAuthToken string
+	serverLock      sync.Mutex
 
 	coreRegistry   = make(map[string]Core)
 	coreLock       sync.RWMutex
@@ -76,12 +80,6 @@ type server struct {
 }
 
 func (s *server) StartCore(ctx context.Context, req *proxycoreproto.StartCoreRequest) (*proxycoreproto.Empty, error) {
-	
-
-	
-	
-	
-	
 
 	core, err := getCore(req.CoreName)
 	if err != nil {
@@ -205,8 +203,6 @@ func (s *server) GetTrafficStats(ctx context.Context, _ *proxycoreproto.Empty) (
 	}, nil
 }
 
-
-
 func HandleStartCore(ctx context.Context, req *proxycoreproto.StartCoreRequest) (*proxycoreproto.Empty, error) {
 	l := slog.New(slogger.NewMultiplatformConsoleHandler(os.Stdout, &slogger.Options{
 		Level: slog.LevelDebug,
@@ -238,8 +234,6 @@ func HandleGetTrafficStats(ctx context.Context, req *proxycoreproto.Empty) (*pro
 	return (&server{}).GetTrafficStats(ctx, req)
 }
 
-
-
 func waitForServer() {
 	wg.Wait()
 }
@@ -248,55 +242,108 @@ func WaitForServer() {
 	waitForServer()
 }
 
-func startGRPCServer(l *slog.Logger) error {
-	if isServerStarted {
-		l.Info("gRPC server already running")
-		return nil
+const (
+	minimumGRPCAuthTokenLength = 32
+	maximumGRPCAuthTokenLength = 256
+)
+
+func validateGRPCAuthToken(token string) error {
+	if len(token) < minimumGRPCAuthTokenLength || len(token) > maximumGRPCAuthTokenLength {
+		return fmt.Errorf("gRPC authentication token must contain between %d and %d bytes", minimumGRPCAuthTokenLength, maximumGRPCAuthTokenLength)
 	}
-	isServerStarted = true
-
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-
-		
-		
-		
-		lis, err := net.Listen("tcp", "127.0.0.1:30051")
-		if err != nil {
-			l.Error("failed to listen", slog.Any("error", err))
-			serverError = err
-			isServerStarted = false
-			return
-		}
-
-		grpcServer := grpc.NewServer()
-		proxycoreproto.RegisterProxyCoreServer(grpcServer, &server{logger: l})
-		reflection.Register(grpcServer)
-
-		if err := grpcServer.Serve(lis); err != nil {
-			l.Error("gRPC serve failed", slog.Any("error", err))
-			serverError = err
-			isServerStarted = false
-		}
-		l.Info("gRPC server listening at", slog.Any("address", lis.Addr()))
-	}()
-
+	if strings.TrimSpace(token) != token {
+		return fmt.Errorf("gRPC authentication token must not contain surrounding whitespace")
+	}
 	return nil
 }
 
-func StartGRPCServer() bool {
+func grpcAuthUnaryInterceptor(authToken string) grpc.UnaryServerInterceptor {
+	expected := []byte("Bearer " + authToken)
+	return func(
+		ctx context.Context,
+		req any,
+		info *grpc.UnaryServerInfo,
+		handler grpc.UnaryHandler,
+	) (any, error) {
+		md, ok := metadata.FromIncomingContext(ctx)
+		if !ok {
+			return nil, status.Error(codes.Unauthenticated, "local RPC authentication is required")
+		}
+		for _, candidate := range md.Get("authorization") {
+			if subtle.ConstantTimeCompare([]byte(candidate), expected) == 1 {
+				return handler(ctx, req)
+			}
+		}
+		return nil, status.Error(codes.Unauthenticated, "invalid local RPC credentials")
+	}
+}
+
+func startGRPCServer(l *slog.Logger, authToken string) (int, error) {
+	if err := validateGRPCAuthToken(authToken); err != nil {
+		return 0, err
+	}
+
+	serverLock.Lock()
+	defer serverLock.Unlock()
+
+	if isServerStarted {
+		if subtle.ConstantTimeCompare([]byte(authToken), []byte(serverAuthToken)) != 1 {
+			return 0, fmt.Errorf("gRPC server is already initialized with different credentials")
+		}
+		return serverPort, nil
+	}
+
+	// Bind synchronously before reporting success. Using an ephemeral IPv4
+	// loopback port prevents another local process from pre-binding a known
+	// endpoint and impersonating the native core.
+	lis, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		return 0, fmt.Errorf("listen on local RPC endpoint: %w", err)
+	}
+
+	tcpAddress, ok := lis.Addr().(*net.TCPAddr)
+	if !ok || tcpAddress.Port <= 0 {
+		_ = lis.Close()
+		return 0, fmt.Errorf("local RPC listener returned an invalid address")
+	}
+
+	grpcServer := grpc.NewServer(grpc.UnaryInterceptor(grpcAuthUnaryInterceptor(authToken)))
+	proxycoreproto.RegisterProxyCoreServer(grpcServer, &server{logger: l})
+
+	isServerStarted = true
+	serverPort = tcpAddress.Port
+	serverAuthToken = authToken
+
+	wg.Add(1)
+	go func(port int) {
+		defer wg.Done()
+		l.Info("gRPC server listening on authenticated loopback endpoint", slog.Int("port", port))
+		serveErr := grpcServer.Serve(lis)
+
+		serverLock.Lock()
+		isServerStarted = false
+		serverPort = 0
+		serverAuthToken = ""
+		serverLock.Unlock()
+
+		if serveErr != nil {
+			l.Error("gRPC serve failed", slog.Any("error", serveErr))
+		}
+	}(serverPort)
+
+	return serverPort, nil
+}
+
+func StartGRPCServer(authToken string) int {
 	l := slog.New(slogger.NewMultiplatformConsoleHandler(os.Stdout, &slogger.Options{
 		Level: slog.LevelDebug,
 	}))
 
-	if !isServerStarted {
-		l.Info("Starting gRPC server")
-		if err := startGRPCServer(l); err != nil {
-			l.Error("Failed to start gRPC server", slog.Any("error", err))
-			return false
-		}
-		go waitForServer()
+	l.Info("Starting authenticated gRPC server")
+	port, err := startGRPCServer(l, authToken)
+	if err != nil {
+		l.Error("Failed to start gRPC server", slog.Any("error", err))
+		return 0
 	}
-	return isServerStarted
+	return port
 }

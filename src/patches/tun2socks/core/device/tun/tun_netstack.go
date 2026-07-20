@@ -1,4 +1,4 @@
-
+//go:build linux
 
 package tun
 
@@ -50,18 +50,11 @@ func Open(name string, mtu uint32) (device.Device, error) {
 	ep, err := fdbased.New(&fdbased.Options{
 		FDs: []int{fd},
 		MTU: t.mtu,
-		
+
 		EthernetHeader: false,
-		
+
 		PacketDispatchMode: fdbased.Readv,
-		
-		
-		
-		
-		
-		
-		
-		
+
 		MaxSyscallHeaderBytes: 0x00,
 	})
 	if err != nil {
@@ -82,7 +75,7 @@ func (t *TUN) Close() {
 }
 
 func setMTU(name string, n uint32) error {
-	
+
 	fd, err := unix.Socket(
 		unix.AF_INET,
 		unix.SOCK_DGRAM,

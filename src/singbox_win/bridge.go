@@ -1,12 +1,4 @@
-
-
-
-
-
-
-
-
-
+//go:build windows
 
 package singbox_win
 
@@ -20,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	box "github.com/sagernet/sing-box"
 	"github.com/sagernet/sing-box/include"
@@ -34,9 +27,6 @@ var (
 	routeInfo winRoute
 )
 
-
-
-
 type winRoute struct {
 	serverIP         string
 	origGateway      string
@@ -44,19 +34,7 @@ type winRoute struct {
 	addedException   bool
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-func StartBridge(adapterName, socksAddr, serverIP string, mtu int) error {
+func StartBridge(adapterName, socksAddr, serverIP string, mtu int, dnsServers []string) error {
 	mu.Lock()
 	defer mu.Unlock()
 
@@ -99,15 +77,12 @@ func StartBridge(adapterName, socksAddr, serverIP string, mtu int) error {
 	instance = b
 	routeInfo = winRoute{serverIP: serverIP}
 
-	
-	
-	
 	if serverIP != "" {
 		gw, ifIdx, e := defaultRouteInfo(adapterName)
 		if e == nil {
 			routeInfo.origGateway = gw
 			routeInfo.origInterfaceIdx = ifIdx
-			
+
 			_ = runNetsh("interface", "ipv4", "delete", "route",
 				serverIP+"/32", "interface="+ifIdx)
 			if e := runNetsh("interface", "ipv4", "add", "route",
@@ -118,12 +93,14 @@ func StartBridge(adapterName, socksAddr, serverIP string, mtu int) error {
 		}
 	}
 
+	if err := configureAdapterDNSWithRetry(adapterName, dnsServers); err != nil {
+		stopBridgeLocked()
+		return err
+	}
+
 	started = true
 	return nil
 }
-
-
-
 
 func StopBridge() {
 	mu.Lock()
@@ -131,6 +108,10 @@ func StopBridge() {
 	if !started {
 		return
 	}
+	stopBridgeLocked()
+}
+
+func stopBridgeLocked() {
 	if instance != nil {
 		_ = instance.Close()
 		instance = nil
@@ -144,6 +125,51 @@ func StopBridge() {
 	started = false
 }
 
+func configureAdapterDNSWithRetry(adapterName string, dnsServers []string) error {
+	if len(dnsServers) == 0 {
+		return fmt.Errorf("configure DNS: no servers supplied by the service")
+	}
+
+	const attempts = 5
+	var lastErr error
+	for attempt := 1; attempt <= attempts; attempt++ {
+		lastErr = configureAdapterDNS(adapterName, dnsServers)
+		if lastErr == nil {
+			return nil
+		}
+		if attempt < attempts {
+			time.Sleep(300 * time.Millisecond)
+		}
+	}
+	return fmt.Errorf("configure DNS for adapter %q after %d attempts: %w",
+		adapterName, attempts, lastErr)
+}
+
+func configureAdapterDNS(adapterName string, dnsServers []string) error {
+	if err := runNetsh(
+		"interface", "ipv4", "set", "dnsservers",
+		"name="+adapterName,
+		"source=static",
+		"address="+dnsServers[0],
+		"register=none",
+		"validate=no",
+	); err != nil {
+		return err
+	}
+
+	for i, server := range dnsServers[1:] {
+		if err := runNetsh(
+			"interface", "ipv4", "add", "dnsservers",
+			"name="+adapterName,
+			"address="+server,
+			"index="+strconv.Itoa(i+2),
+			"validate=no",
+		); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 func IsStarted() bool {
 	mu.Lock()
@@ -151,26 +177,18 @@ func IsStarted() bool {
 	return started
 }
 
-
-
-
-
-
 func buildConfig(adapter, socksHost string, socksPort, mtu int) []byte {
-	
-	
-	
-	
+
 	return fmt.Appendf(nil, `{
   "log": {"level": "warn", "disabled": false},
   "inbounds": [{
     "type": "tun",
     "tag": "tun-in",
     "interface_name": %q,
-    "address": ["100.100.0.2/24"],
+    "address": ["100.100.0.2/24", "fdfe:dcba:9876::2/126"],
     "mtu": %d,
     "auto_route": true,
-    "strict_route": false,
+    "strict_route": true,
     "stack": "system"
   }],
   "outbounds": [{
@@ -187,15 +205,10 @@ func buildConfig(adapter, socksHost string, socksPort, mtu int) []byte {
 }`, adapter, mtu, socksHost, socksPort)
 }
 
-
-
-
-
-
 type routeCandidate struct {
-	gateway  string
+	gateway   string
 	ifaceName string
-	metric   int
+	metric    int
 }
 
 func defaultRouteInfo(ourAdapter string) (gateway, ifaceName string, err error) {
@@ -205,7 +218,7 @@ func defaultRouteInfo(ourAdapter string) (gateway, ifaceName string, err error) 
 	if err != nil {
 		return "", "", err
 	}
-	
+
 	var candidates []routeCandidate
 	for _, line := range strings.Split(string(out), "\n") {
 		fields := strings.Fields(line)
@@ -219,7 +232,7 @@ func defaultRouteInfo(ourAdapter string) (gateway, ifaceName string, err error) 
 			continue
 		}
 		if strings.EqualFold(ifName, ourAdapter) {
-			
+
 			continue
 		}
 		metric := 9999
@@ -231,8 +244,7 @@ func defaultRouteInfo(ourAdapter string) (gateway, ifaceName string, err error) 
 	if len(candidates) == 0 {
 		return "", "", fmt.Errorf("no original default route found")
 	}
-	
-	
+
 	sort.Slice(candidates, func(i, j int) bool {
 		return candidates[i].metric < candidates[j].metric
 	})
@@ -240,8 +252,7 @@ func defaultRouteInfo(ourAdapter string) (gateway, ifaceName string, err error) 
 }
 
 func interfaceNameByIP(ip string) (string, error) {
-	
-	
+
 	return interfaceNameByIPImpl(ip)
 }
 

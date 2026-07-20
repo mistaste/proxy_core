@@ -5,42 +5,39 @@ on:
     tags:
       - '*.*.*'
 
+permissions:
+  contents: read
+
 jobs:
   build-ios-proxykit:
     runs-on: macos-latest
+    timeout-minutes: 45
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
-        continue-on-error: true
-
-      - name: Set up Go (if needed)
-        uses: actions/setup-go@v5
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          go-version: '1.22'
-        continue-on-error: true
+          persist-credentials: false
 
-      - name: Install gomobile
-        run: |
-          go install golang.org/x/mobile/cmd/gomobile@latest
-          gomobile init
+      - name: Set up Go
+        uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version-file: src/go.mod
+          cache-dependency-path: src/go.sum
 
       - name: Build project
-        run: |
-          cd scripts/
-          ./build_ios_kit.sh
-          mv build/ProxyCoreKit.xcframework.zip ../ProxyCoreKit.xcframework.zip
+        run: ./scripts/build_ios_kit.sh
 
       - name: Calculate checksum
         id: checksum
         run: |
-          shasum -a 256 ProxyCoreKit.xcframework.zip | cut -d' ' -f1 > checksum.txt
+          swift package compute-checksum build/ProxyCoreKit.xcframework.zip > checksum.txt
           echo "checksum=$(cat checksum.txt)" >> $GITHUB_OUTPUT
 
       - name: Clone ProxyCoreKit
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          repository: mahsanet/ProxyCoreKit
+          repository: mistaste/ProxyCoreKit
           token: ${{ secrets.PROXYCOREKIT_PAT }}
           path: ProxyCoreKitRepo
 
@@ -53,17 +50,23 @@ jobs:
           git config user.name "github-actions"
           git config user.email "github-actions@github.com"
           git add Package.swift
-          git commit -m "Update checksum and release name for new release"
+          if ! git diff --cached --quiet; then
+            git commit -m "Release ProxyCoreKit ${GITHUB_REF#refs/tags/}"
+          fi
           git push origin main
 
       - name: Create Release and Upload ZIP to ProxyCoreKit
         env:
           GITHUB_TOKEN: ${{ secrets.PROXYCOREKIT_PAT }}
         run: |
-          cd ProxyCoreKitRepo
           NEW_RELEASE=${GITHUB_REF#refs/tags/}
-          cd ..
-          gh release create $NEW_RELEASE ProxyCoreKit.xcframework.zip \
-            --repo mahsanet/ProxyCoreKit \
-            --title "$NEW_RELEASE" \
-            --notes "Automated release from proxy_core $NEW_RELEASE"
+          if gh release view "$NEW_RELEASE" --repo mistaste/ProxyCoreKit >/dev/null 2>&1; then
+            gh release upload "$NEW_RELEASE" build/ProxyCoreKit.xcframework.zip \
+              --repo mistaste/ProxyCoreKit --clobber
+          else
+            gh release create "$NEW_RELEASE" build/ProxyCoreKit.xcframework.zip \
+              --repo mistaste/ProxyCoreKit \
+              --target main \
+              --title "$NEW_RELEASE" \
+              --notes "Automated release from proxy_core $NEW_RELEASE"
+          fi

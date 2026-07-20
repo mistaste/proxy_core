@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"segment/global"
@@ -18,20 +19,17 @@ import (
 	_ "github.com/GFW-knocker/Xray-core/main/distro/all"
 )
 
-
 type XrayService struct {
-	instance  *core.Instance 
-	mutex     sync.Mutex     
-	isRunning bool           
-	readyChan chan struct{}  
+	instance  *core.Instance
+	mutex     sync.Mutex
+	isRunning bool
+	readyChan chan struct{}
 }
-
 
 var (
 	xrayService *XrayService
 	once        sync.Once
 )
-
 
 func GetXrayService() *XrayService {
 	once.Do(func() {
@@ -45,8 +43,6 @@ func (xs *XrayService) CoreName() string {
 	return "xray"
 }
 
-
-
 func (xs *XrayService) Start(ctx context.Context, opts global.StartOptions) error {
 	xs.mutex.Lock()
 	defer xs.mutex.Unlock()
@@ -55,10 +51,8 @@ func (xs *XrayService) Start(ctx context.Context, opts global.StartOptions) erro
 		return errors.New("failed: xray service is already running")
 	}
 
-	
 	log.StartLogger()
 
-	
 	if err := SetEnv(ctx, opts.Dir); err != nil {
 		return fmt.Errorf("failed: unable to set environment: %v", err)
 	}
@@ -67,13 +61,11 @@ func (xs *XrayService) Start(ctx context.Context, opts global.StartOptions) erro
 		return fmt.Errorf("failed: unable to set memory limit: %v", err)
 	}
 
-	
 	instance, err := xs.loadServer(ctx, opts.Config, opts.IsString, opts.ProxyPort)
 	if err != nil {
 		return fmt.Errorf("failed: unable to load Xray server: %v", err)
 	}
 
-	
 	select {
 	case <-ctx.Done():
 		return fmt.Errorf("failed: context cancelled while starting: %v", ctx.Err())
@@ -90,12 +82,10 @@ func (xs *XrayService) Start(ctx context.Context, opts global.StartOptions) erro
 		return fmt.Errorf("failed: unable to free memory after start: %v", err)
 	}
 
-	
 	close(xs.readyChan)
 
 	return nil
 }
-
 
 func (xs *XrayService) Stop(ctx context.Context) error {
 	xs.mutex.Lock()
@@ -105,7 +95,6 @@ func (xs *XrayService) Stop(ctx context.Context) error {
 		return nil
 	}
 
-	
 	log.StopLogger()
 
 	if xs.instance != nil {
@@ -115,24 +104,20 @@ func (xs *XrayService) Stop(ctx context.Context) error {
 	}
 	xs.instance = nil
 	xs.isRunning = false
-	
+
 	xs.readyChan = make(chan struct{})
 	return nil
 }
 
-
 func (xs *XrayService) Version() string {
 	return core.Version()
 }
-
 
 func (xs *XrayService) IsRunning() bool {
 	xs.mutex.Lock()
 	defer xs.mutex.Unlock()
 	return xs.isRunning
 }
-
-
 
 func (xs *XrayService) MeasurePing(ctx context.Context, urls []string) (*proxycoreproto.MeasurePingResponse, error) {
 	if ctx == nil {
@@ -143,10 +128,9 @@ func (xs *XrayService) MeasurePing(ctx context.Context, urls []string) (*proxyco
 		return nil, errors.New("failed: urls slice cannot be nil")
 	}
 
-	
 	select {
 	case <-xs.readyChan:
-		
+
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
@@ -154,18 +138,16 @@ func (xs *XrayService) MeasurePing(ctx context.Context, urls []string) (*proxyco
 	xs.mutex.Lock()
 	defer xs.mutex.Unlock()
 
-	
 	if !xs.isRunning {
 		return nil, errors.New("failed: xray service is not running, please start it first")
 	}
 
-	
 	if xs.instance == nil {
 		return nil, errors.New("failed: xray instance is nil despite service being marked as running")
 	}
 
 	tr := &http.Transport{
-		TLSHandshakeTimeout: 6 * time.Second,
+		TLSHandshakeTimeout: 5 * time.Second,
 		DisableKeepAlives:   true,
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			if ctx == nil {
@@ -186,14 +168,17 @@ func (xs *XrayService) MeasurePing(ctx context.Context, urls []string) (*proxyco
 			}
 			return conn, nil
 		},
-		ResponseHeaderTimeout: 10 * time.Second,
+		ResponseHeaderTimeout: 7 * time.Second,
 		IdleConnTimeout:       30 * time.Second,
 		MaxIdleConnsPerHost:   10,
 	}
 
 	client := &http.Client{
 		Transport: tr,
-		Timeout:   12 * time.Second,
+		// Keep the native request bounded below the client's per-candidate
+		// deadline. Stop() shares the service mutex with this probe, so a longer
+		// timeout would also stall transport fallback after Dart gives up.
+		Timeout: 9 * time.Second,
 	}
 	defer tr.CloseIdleConnections()
 
@@ -219,9 +204,16 @@ func (xs *XrayService) MeasurePing(ctx context.Context, urls []string) (*proxyco
 			}
 
 			if resp != nil {
-				defer resp.Body.Close()
 				if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
+					resp.Body.Close()
 					return nil, fmt.Errorf("failed: unexpected status code %d for URL %s", resp.StatusCode, url)
+				}
+				if _, err := consumeProbeResponse(resp); err != nil {
+					resp.Body.Close()
+					return nil, fmt.Errorf("failed: incomplete response body for URL %s: %v", url, err)
+				}
+				if err := resp.Body.Close(); err != nil {
+					return nil, fmt.Errorf("failed: close response body for URL %s: %v", url, err)
 				}
 			}
 
@@ -242,7 +234,36 @@ func (xs *XrayService) MeasurePing(ctx context.Context, urls []string) (*proxyco
 	}, nil
 }
 
+const probeVerificationBytes int64 = 64 * 1024
 
+// consumeProbeResponse makes the tunnel prove sustained data transfer rather
+// than merely returning HTTP headers. Responses with a known shorter length
+// are read in full; larger/streamed responses are considered proven after
+// 64 KiB. A stalled or prematurely closed known-length response fails.
+func consumeProbeResponse(resp *http.Response) (int64, error) {
+	if resp == nil || resp.Body == nil || resp.StatusCode == http.StatusNoContent {
+		return 0, nil
+	}
+
+	target := probeVerificationBytes
+	knownLength := resp.ContentLength >= 0
+	if knownLength && resp.ContentLength < target {
+		target = resp.ContentLength
+	}
+	if target == 0 {
+		return 0, nil
+	}
+
+	read, err := io.CopyN(io.Discard, resp.Body, target)
+	if err == nil {
+		return read, nil
+	}
+	if errors.Is(err, io.EOF) && !knownLength {
+		// A small chunked response that reached a clean EOF is still valid.
+		return read, nil
+	}
+	return read, err
+}
 
 func (xs *XrayService) GetTrafficStats() (uplink int64, downlink int64) {
 	xs.mutex.Lock()
@@ -273,7 +294,7 @@ func (xs *XrayService) GetTrafficStats() (uplink int64, downlink int64) {
 }
 
 func (xs *XrayService) FetchLogs() string {
-	
+
 	if !xs.IsRunning() {
 		return ""
 	}

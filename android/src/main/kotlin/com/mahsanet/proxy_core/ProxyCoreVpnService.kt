@@ -98,7 +98,10 @@ class ProxyCoreVpnService : VpnService() {
             }
 
             val blockedApps = intent.getStringArrayListExtra("blockedApps")
-            val result = createVPNInterface(blockedApps)
+            val dnsServers = XrayDnsServers.sanitize(
+                intent.getStringArrayListExtra("dnsServers"),
+            )
+            val result = createVPNInterface(blockedApps, dnsServers)
             if (result != null && result.first != -1) {
                 vpnInterface = result.second
                 vpnFd = result.first
@@ -142,7 +145,10 @@ class ProxyCoreVpnService : VpnService() {
         resultReceiver?.send(fd.takeIf { it >= 0 } ?: -1, null)
     }
 
-    private fun createVPNInterface(blockedApps: List<String>? = null): Pair<Int, ParcelFileDescriptor>? {
+    private fun createVPNInterface(
+        blockedApps: List<String>? = null,
+        dnsServers: List<String> = XrayDnsServers.fallbackServers,
+    ): Pair<Int, ParcelFileDescriptor>? {
         return try {
             Log.i(VpnMethods.TAG, "Creating VPN interface")
 
@@ -158,10 +164,7 @@ class ProxyCoreVpnService : VpnService() {
                 addAddress(VpnMethods.PRIVATE_VLAN_4_CLIENT, 24)
                 addAddress(VpnMethods.PRIVATE_VLAN_6_CLIENT, 128)
 
-                addDnsServer("1.1.1.1")
-                addDnsServer("1.0.0.1")
-                addDnsServer("2606:4700:4700::1111")
-                addDnsServer("2606:4700:4700::1001")
+                dnsServers.forEach { server -> addDnsServer(server) }
 
                 
                 try {

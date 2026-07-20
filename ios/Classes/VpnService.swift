@@ -6,6 +6,7 @@ import os.log
 
 
 protocol VpnServiceProtocol {
+    func setTunnelIdentity(appName: String, appTunnelBundle: String)
     func prepareVPN(
         appName: String, appTunnelBundle: String,
         completion: @escaping (Result<Void, Error>) -> Void)
@@ -62,6 +63,8 @@ class VpnService: VpnServiceProtocol {
     
     private var cancellables = Set<AnyCancellable>()
     private var vpnStatusCancellable: AnyCancellable?
+    private var appName: String?
+    private var appTunnelBundle: String?
     private let logger = Logger(
         subsystem: Bundle.main.bundleIdentifier ?? "ProxyCore", category: "VpnService")
 
@@ -82,6 +85,11 @@ class VpnService: VpnServiceProtocol {
         
         
     }
+
+    func setTunnelIdentity(appName: String, appTunnelBundle: String) {
+        self.appName = appName
+        self.appTunnelBundle = appTunnelBundle
+    }
     
     deinit {
         NotificationCenter.default.removeObserver(self)
@@ -98,31 +106,25 @@ class VpnService: VpnServiceProtocol {
             
             let status = manager.connection.status
             self.updateVPNStatus(status)
-            
-            
-            if let session = manager.connection as? NETunnelProviderSession {
-                self.sendTunnelMessage(["command": "IS_CORE_RUNNING"]) { response in
-                    if response?.lowercased() == "true" {
-                        
-                        DispatchQueue.main.async {
-                            
-                            if status != .connected {
-                                self.logger.info("Core is running but status is not connected, forcing connected status")
-                                self.statusDelegate?.vpnStatusDidChange(.connected)
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
     
     func loadManager(completion: @escaping (Bool) -> Void) {
+        guard let appTunnelBundle, !appTunnelBundle.isEmpty else {
+            logger.error("Cannot load a VPN manager before the tunnel bundle is configured")
+            completion(false)
+            return
+        }
         Task {
             do {
                 let managers = try await NETunnelProviderManager.loadAllFromPreferences()
-                if let manager = managers.first {
+                if let manager = matchingManager(
+                    in: managers,
+                    providerBundleIdentifier: appTunnelBundle
+                ) {
                     self._vpnManager = manager
+                    try await manager.loadFromPreferences()
+                    self.observeVPNStatus(manager)
                     self.logger.info("Loaded existing VPN manager")
                     completion(true)
                 } else {
@@ -140,32 +142,32 @@ class VpnService: VpnServiceProtocol {
         appName: String, appTunnelBundle: String,
         completion: @escaping (Result<Void, Error>) -> Void
     ) {
+        setTunnelIdentity(appName: appName, appTunnelBundle: appTunnelBundle)
         Task {
             do {
                 let managers = try await NETunnelProviderManager.loadAllFromPreferences()
 
-                if managers.isEmpty {
-                    self._vpnManager = NETunnelProviderManager()
-                    do {
-                        try configureVPNManager(
-                            self._vpnManager!, appName: appName, appTunnelBundle: appTunnelBundle)
-                        try await self._vpnManager?.saveToPreferences()
-                    } catch {
-                        completion(.failure(error))
-                        return
-                    }
-                    os_log("❤️ manager is empty")
-
-                } else {
-                    os_log("❤️❤️ manager is not empty")
-                    self._vpnManager = managers.first
-                }
+                let existingManager = matchingManager(
+                    in: managers,
+                    providerBundleIdentifier: appTunnelBundle
+                )
+                self._vpnManager = existingManager ?? NETunnelProviderManager()
 
                 guard let manager = self._vpnManager else {
                     completion(.failure(VpnServiceError.managerNotInitialized))
                     return
                 }
 
+                if existingManager != nil {
+                    try await manager.loadFromPreferences()
+                }
+                try configureVPNManager(
+                    manager,
+                    appName: appName,
+                    appTunnelBundle: appTunnelBundle,
+                    port: 2080
+                )
+                try await manager.saveToPreferences()
                 try await manager.loadFromPreferences()
                 self.observeVPNStatus(manager)
                 completion(.success(()))
@@ -181,7 +183,10 @@ class VpnService: VpnServiceProtocol {
                 try await manager.loadFromPreferences()
                 
                 try configureVPNManager(
-                    manager, appName: appName, appTunnelBundle: appTunnelBundle)
+                    manager,
+                    appName: appName,
+                    appTunnelBundle: appTunnelBundle,
+                    port: 2080)
                 
                 try await manager.saveToPreferences()
         } catch {
@@ -200,22 +205,36 @@ class VpnService: VpnServiceProtocol {
         appTunnelBundle: String,
         completion: @escaping (Result<Void, Error>) -> Void
     ) {
+        setTunnelIdentity(appName: appName, appTunnelBundle: appTunnelBundle)
         Task {
             do {
-                guard let manager = _vpnManager else {
+                guard let manager = _vpnManager,
+                      providerBundleIdentifier(of: manager) == appTunnelBundle else {
                     throw VpnServiceError.managerNotInitialized
                 }
                 try await manager.loadFromPreferences()
 
                 try configureVPNManager(
-                    manager, appName: appName, appTunnelBundle: appTunnelBundle)
+                    manager,
+                    appName: appName,
+                    appTunnelBundle: appTunnelBundle,
+                    port: port)
                 try await manager.saveToPreferences()
+                try await manager.loadFromPreferences()
                 
                 
-                if manager.connection.status == .connected || manager.connection.status == .connecting {
+                if manager.connection.status == .connected
+                    || manager.connection.status == .connecting
+                    || manager.connection.status == .reasserting {
                     manager.connection.stopVPNTunnel()
                     self.logger.info("Stopping existing connection before reconnecting")
-                    
+                    for _ in 0..<50 {
+                        if manager.connection.status == .disconnected
+                            || manager.connection.status == .invalid {
+                            break
+                        }
+                        try await Task.sleep(nanoseconds: 100_000_000)
+                    }
                 }
 
                 let options: [String: NSObject] = [
@@ -223,13 +242,10 @@ class VpnService: VpnServiceProtocol {
                     "coreName": (coreName ?? "") as NSString,
                     "port": NSNumber(value: port),
                     "address": "127.0.0.1" as NSString,
-                    "mtu": NSNumber(value: 1500),
+                    "mtu": NSNumber(value: 1280),
                     "config": (config ?? "") as NSString,
                     "cacheDir": (cacheDir ?? "") as NSString,
                 ]
-                try await Task.sleep(nanoseconds: 1_000_000_000) 
-
-
                 try manager.connection.startVPNTunnel(options: options)
                 self.logger.info("VPN tunnel initiation successful")
                 completion(.success(()))
@@ -303,7 +319,10 @@ class VpnService: VpnServiceProtocol {
     }
 
     private func configureVPNManager(
-        _ manager: NETunnelProviderManager, appName: String, appTunnelBundle: String
+        _ manager: NETunnelProviderManager,
+        appName: String,
+        appTunnelBundle: String,
+        port: Int32
     ) throws {
         manager.localizedDescription = appName
 
@@ -313,8 +332,8 @@ class VpnService: VpnServiceProtocol {
 
         let configData: [String: Any] = [
             "address": "127.0.0.1",
-            "port": 2080,
-            "mtu": 1500,
+            "port": Int(port),
+            "mtu": 1280,
         ]
 
         guard let data = try? JSONSerialization.data(withJSONObject: configData) else {
@@ -322,12 +341,33 @@ class VpnService: VpnServiceProtocol {
         }
 
         protocolConfig.providerConfiguration = ["config": data]
-        protocolConfig.excludeLocalNetworks = true
+
+        // Guardex is a full-tunnel VPN. Make the routing policy explicit so
+        // locally-installed routes cannot silently bypass the packet tunnel.
+        protocolConfig.includeAllNetworks = true
+        protocolConfig.enforceRoutes = true
+        protocolConfig.excludeLocalNetworks = false
 
         manager.protocolConfiguration = protocolConfig
         manager.isEnabled = true
         manager.isOnDemandEnabled = false
         manager.onDemandRules = []
+    }
+
+    private func matchingManager(
+        in managers: [NETunnelProviderManager],
+        providerBundleIdentifier: String
+    ) -> NETunnelProviderManager? {
+        managers.first {
+            self.providerBundleIdentifier(of: $0) == providerBundleIdentifier
+        }
+    }
+
+    private func providerBundleIdentifier(
+        of manager: NETunnelProviderManager
+    ) -> String? {
+        (manager.protocolConfiguration as? NETunnelProviderProtocol)?
+            .providerBundleIdentifier
     }
 
     private func observeVPNStatus(_ manager: NETunnelProviderManager) {

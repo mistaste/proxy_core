@@ -49,24 +49,15 @@ class ProxyCorePluginIosImpl: NSObject, ProxyCorePluginImpl, FlutterStreamHandle
                 
                 let status = manager.connection.status
                 self?.logger.info("App became active, current VPN status: \(String(status.rawValue))")
-                
-                if let session = manager.connection as? NETunnelProviderSession {
-                    
-                    self?.vpnService.sendTunnelMessage(["command": "IS_CORE_RUNNING"]) { response in
-                        let isRunning = response?.lowercased() == "true"
-                        self?.logger.info("VPN tunnel is running: \(isRunning ? "true" : "false")")
-                        
-                        if isRunning {
-                            
-                            self?.sendVpnStatus(true)
-                        } else {
-                            
-                            self?.sendVpnStatus(status == .connected)
-                        }
-                    }
-                } else {
-                    
-                    self?.sendVpnStatus(status == .connected)
+
+                guard status == .connected else {
+                    self?.sendVpnStatus(false)
+                    return
+                }
+                self?.vpnService.sendTunnelMessage(["command": "IS_CORE_RUNNING"]) { response in
+                    let isRunning = response?.lowercased() == "true"
+                    self?.logger.info("VPN tunnel is running: \(isRunning ? "true" : "false")")
+                    self?.sendVpnStatus(isRunning)
                 }
             } else {
                 self?.sendVpnStatus(false)
@@ -93,17 +84,12 @@ class ProxyCorePluginIosImpl: NSObject, ProxyCorePluginImpl, FlutterStreamHandle
     
     
     func vpnStatusDidChange(_ status: NEVPNStatus) {
-        let isConnected = (status == .connected)
-        sendVpnStatus(isConnected)
-        
-        
-        if status == .disconnected {
-            vpnService.sendTunnelMessage(["command": "IS_CORE_RUNNING"]) { [weak self] response in
-                if response?.lowercased() == "true" {
-                    
-                    self?.sendVpnStatus(true)
-                }
-            }
+        guard status == .connected else {
+            sendVpnStatus(false)
+            return
+        }
+        vpnService.sendTunnelMessage(["command": "IS_CORE_RUNNING"]) { [weak self] response in
+            self?.sendVpnStatus(response?.lowercased() == "true")
         }
     }
     
@@ -121,6 +107,19 @@ class ProxyCorePluginIosImpl: NSObject, ProxyCorePluginImpl, FlutterStreamHandle
 
     func handleMethodCall(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
         switch call.method {
+        case "setTunnelInfo":
+            guard let args = call.arguments as? [String: Any],
+                  let appName = args["appName"] as? String,
+                  let appTunnelBundle = args["appTunnelBundle"] as? String
+            else {
+                result(MethodError.invalidArguments("Missing tunnel identity").flutterError)
+                return
+            }
+            vpnService.setTunnelIdentity(
+                appName: appName,
+                appTunnelBundle: appTunnelBundle
+            )
+            result(true)
         case "prepare":
             handlePrepareVPN(call, result: result)
         case "startVPN":
@@ -205,7 +204,8 @@ class ProxyCorePluginIosImpl: NSObject, ProxyCorePluginImpl, FlutterStreamHandle
             "command": "SIMPLE_START_CORE", 
             "coreName": coreName,
             "config": config,
-            "cacheDir": cacheDir
+            "cacheDir": cacheDir,
+            "port": String((args["port"] as? NSNumber)?.int32Value ?? 2080)
         ]) { coreResult in
             DispatchQueue.main.async {
                 result(coreResult)
@@ -220,8 +220,6 @@ class ProxyCorePluginIosImpl: NSObject, ProxyCorePluginImpl, FlutterStreamHandle
                 result(responseValue)
             }
         }
-        
-        result(true)
     }
 
     private func handleStartVPN(_ call: FlutterMethodCall, result: @escaping FlutterResult, mode: StartMode) {
@@ -238,13 +236,14 @@ class ProxyCorePluginIosImpl: NSObject, ProxyCorePluginImpl, FlutterStreamHandle
         let coreName: String? = args["coreName"] as? String
         let config: String?   = args["config"] as? String
         let cacheDir: String? = args["cacheDir"] as? String
+        let port = (args["port"] as? NSNumber)?.int32Value ?? 2080
 
 
         let startMode = mode == .normal ? "normal" : "simple"
 
         logger.debug("Starting VPN with config")
 
-        vpnService.startVPN(startMode: startMode, coreName: coreName, config: config, cacheDir: cacheDir, port: 2080, appName: appName, appTunnelBundle: appTunnelBundle) { vpnResult in
+        vpnService.startVPN(startMode: startMode, coreName: coreName, config: config, cacheDir: cacheDir, port: port, appName: appName, appTunnelBundle: appTunnelBundle) { vpnResult in
             switch vpnResult {
                 case .success:
                     self.logger.info("VPN tunnel started successfully")
@@ -289,8 +288,6 @@ class ProxyCorePluginIosImpl: NSObject, ProxyCorePluginImpl, FlutterStreamHandle
                 result(response?.lowercased() == "true")
             }
         }
-        
-        result(false)
     }
 
     private func handleMeasurePing(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
@@ -388,7 +385,7 @@ class ProxyCorePluginIosImpl: NSObject, ProxyCorePluginImpl, FlutterStreamHandle
                 if success {
                     self.returnCurrentVpnStatus(result)
                 } else {
-                    result("disconnected")
+                    self.completeTunnelStatus("disconnected", result)
                 }
             }
         } else {
@@ -397,21 +394,37 @@ class ProxyCorePluginIosImpl: NSObject, ProxyCorePluginImpl, FlutterStreamHandle
     }
 
     private func returnCurrentVpnStatus(_ result: @escaping FlutterResult) {
-        if let status = VpnService.shared.vpnManager?.connection.status {
-            var statusString = ""
-            
-            switch status {
-            case .connected: statusString = "connected"
-            case .connecting: statusString = "connecting"
-            case .disconnected: statusString = "disconnected"
-            case .disconnecting: statusString = "disconnecting"
-            case .invalid: statusString = "disconnected" 
-            case .reasserting: statusString = "connecting" 
-            @unknown default: statusString = "disconnected" 
-            }
-            result(statusString)
-        } else {
-            result("disconnected")
+        guard let status = VpnService.shared.vpnManager?.connection.status else {
+            completeTunnelStatus("disconnected", result)
+            return
+        }
+        guard status == .connected else {
+            completeTunnelStatus(statusString(status), result)
+            return
+        }
+
+        vpnService.sendTunnelMessage(["command": "IS_CORE_RUNNING"]) { response in
+            let status = response?.lowercased() == "true" ? "connected" : "disconnected"
+            self.completeTunnelStatus(status, result)
+        }
+    }
+
+    private func statusString(_ status: NEVPNStatus) -> String {
+        switch status {
+        case .connected: return "connected"
+        case .connecting, .reasserting: return "connecting"
+        case .disconnecting: return "disconnecting"
+        case .disconnected, .invalid: return "disconnected"
+        @unknown default: return "disconnected"
+        }
+    }
+
+    private func completeTunnelStatus(
+        _ status: String,
+        _ result: @escaping FlutterResult
+    ) {
+        DispatchQueue.main.async {
+            result(status)
         }
     }
     

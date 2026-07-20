@@ -1,4 +1,4 @@
-
+//go:build !android
 
 package liboutline
 
@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"os"
 )
-
 
 func (osrv *OutlineService) initLogger() {
 	level := slog.LevelDebug

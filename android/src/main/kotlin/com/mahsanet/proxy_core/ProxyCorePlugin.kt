@@ -187,6 +187,7 @@ class ProxyCorePlugin :
 
         
         val blockedApps = call.argument<List<String>>("blockedApps")
+        val dnsServers = XrayDnsServers.fromConfig(call.argument<String>("xrayConfig"))
 
         
         permissionStatus = VpnPermissionStatus.GRANTED
@@ -196,6 +197,10 @@ class ProxyCorePlugin :
             if (blockedApps != null) {
                 putStringArrayListExtra("blockedApps", ArrayList(blockedApps))
             }
+            // Pass only sanitized numeric IPs to the service. The full Xray
+            // config may contain credentials and must not leave this process
+            // through an Intent or be written to logs.
+            putStringArrayListExtra("dnsServers", ArrayList(dnsServers))
         }
         applicationContext?.startService(intent)
     }
