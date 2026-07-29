@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-const trustTunnelExecutableSHA256 = "d260f372d5d8f051180e829e47f0b2ae65c1aeda63ab0e56fefa7b68349f2ab0"
+const trustTunnelExecutableSHA256 = "149cfa2d45067e8a1984d24cbfc2e4de92e134f353262db6c033adcc5af64a34"
 const trustTunnelWintunSHA256 = "e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce"
 const maxTrustTunnelConfigurationBytes = 1536 * 1024
 
