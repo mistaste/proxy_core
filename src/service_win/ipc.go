@@ -90,7 +90,11 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 }
 
-const maxRequestBytes = 64 * 1024
+// TrustTunnel split-routing configurations include the bundled national route
+// table and can exceed 64 KiB. Keep a strict ceiling to prevent a local client
+// from exhausting the privileged service while allowing the signed Guardex UI
+// to deliver the complete configuration.
+const maxRequestBytes = 2 * 1024 * 1024
 
 func (s *Server) serveConn(conn net.Conn) {
 	defer conn.Close()
@@ -98,8 +102,8 @@ func (s *Server) serveConn(conn net.Conn) {
 	w := bufio.NewWriter(conn)
 
 	for {
-		line, err := r.ReadBytes('\n')
-		if len(line) > maxRequestBytes {
+		line, err := r.ReadSlice('\n')
+		if err == bufio.ErrBufferFull || len(line) > maxRequestBytes {
 			writeResp(w, Response{OK: false, Error: "request too large"})
 			return
 		}
@@ -117,7 +121,9 @@ func (s *Server) serveConn(conn net.Conn) {
 }
 
 func (s *Server) safeDispatch(req *Request) (resp Response) {
-	log.Printf("rpc req id=%d method=%s params=%s", req.ID, req.Method, string(req.Params))
+	// Params can contain VPN credentials. Never write request bodies to the
+	// privileged service log.
+	log.Printf("rpc req id=%d method=%s params_bytes=%d", req.ID, req.Method, len(req.Params))
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("panic in dispatch method=%s: %v", req.Method, r)
@@ -143,13 +149,32 @@ func (s *Server) dispatch(req *Request) Response {
 		return Response{ID: req.ID, OK: true, Result: "pong"}
 	case "is_running":
 		return Response{ID: req.ID, OK: true, Result: singbox.IsStarted()}
+	case "is_trusttunnel_running":
+		return Response{ID: req.ID, OK: true, Result: trustTunnelRunning()}
 	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	switch req.Method {
+	case "start_trusttunnel":
+		var p StartTrustTunnelParams
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return Response{ID: req.ID, OK: false, Error: "bad params"}
+		}
+		if err := startTrustTunnel(p.Configuration); err != nil {
+			return Response{ID: req.ID, OK: false, Error: err.Error()}
+		}
+		return Response{ID: req.ID, OK: true}
+
+	case "stop_trusttunnel":
+		if err := stopTrustTunnel(); err != nil {
+			return Response{ID: req.ID, OK: false, Error: err.Error()}
+		}
+		return Response{ID: req.ID, OK: true}
+
 	case "start_vpn":
+		_ = stopTrustTunnel()
 		var p StartVPNParams
 		if len(req.Params) > 0 {
 			if err := json.Unmarshal(req.Params, &p); err != nil {
@@ -185,6 +210,7 @@ func (s *Server) dispatch(req *Request) Response {
 }
 
 func StopActiveSession() {
+	_ = stopTrustTunnel()
 	if singbox.IsStarted() {
 		singbox.StopBridge()
 	}
